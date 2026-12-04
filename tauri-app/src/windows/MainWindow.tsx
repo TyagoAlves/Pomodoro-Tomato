@@ -5,37 +5,18 @@
  * Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
  */
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { BarChart3, Settings, Timer } from "lucide-react";
 import {
   FloatingToolbar,
   type MainDestination,
   type ToolbarNavItem,
 } from "../components/m3/FloatingToolbar";
-import {
-  fetchAppMetadata,
-  fetchOpenWindows,
-  fetchWindowBlueprints,
-  type AppMetadata,
-  type WindowBlueprint,
-} from "../lib/tauri";
+import { usePomodoroEngine } from "../hooks/usePomodoroEngine";
 import { SettingsScreen } from "../screens/settings/SettingsScreen";
-import {
-  DEFAULT_SETTINGS_PREVIEW,
-  type SettingsPreviewState,
-  type SettingsSection,
-  type ThemeMode,
-} from "../screens/settings/types";
+import type { SettingsSection } from "../screens/settings/types";
 import { StatsScreen } from "../screens/stats/StatsScreen";
 import { TimerScreen } from "../screens/timer/TimerScreen";
-import {
-  buildInitialTimerPreview,
-  formatMinutes,
-  SAMPLE_TOPICS,
-  type TimerMode,
-  type TimerPreviewState,
-  type TopicPreview,
-} from "../screens/timer/types";
 
 const MAIN_DESTINATIONS: ToolbarNavItem[] = [
   { id: "timer", label: "Timer", icon: Timer },
@@ -43,178 +24,50 @@ const MAIN_DESTINATIONS: ToolbarNavItem[] = [
   { id: "settings", label: "Settings", icon: Settings },
 ];
 
-function advanceVisualPreview(
-  prev: TimerPreviewState,
-  topic: TopicPreview
-): TimerPreviewState {
-  const total = topic.sessionsBeforeLongBreak;
-
-  if (prev.mode === "focus") {
-    const isLast = prev.currentFocusCount >= total;
-    const nextMode: TimerMode = isLast ? "long_break" : "short_break";
-    const breakMins = isLast ? topic.longBreakMinutes : topic.shortBreakMinutes;
-    return {
-      ...prev,
-      mode: nextMode,
-      showBrandTitle: false,
-      progress: prev.running ? 0.35 : 0.28,
-      timeStr: formatMinutes(breakMins),
-      nextMode: "focus",
-      nextTimeStr: formatMinutes(topic.focusMinutes),
-    };
-  }
-
-  const nextFocusCount =
-    prev.mode === "long_break" ? 1 : prev.currentFocusCount + 1;
-  const upcomingBreakMode: TimerMode =
-    nextFocusCount >= total ? "long_break" : "short_break";
-  const upcomingBreakMins =
-    upcomingBreakMode === "long_break"
-      ? topic.longBreakMinutes
-      : topic.shortBreakMinutes;
-
-  return {
-    ...prev,
-    mode: "focus",
-    showBrandTitle: false,
-    currentFocusCount: nextFocusCount,
-    totalFocusCount: total,
-    progress: prev.running ? 0.22 : 0,
-    timeStr: formatMinutes(topic.focusMinutes),
-    nextMode: upcomingBreakMode,
-    nextTimeStr: formatMinutes(upcomingBreakMins),
-  };
-}
-
 export function MainWindow() {
   const [activeTab, setActiveTab] = useState<MainDestination>("timer");
   const [settingsSection, setSettingsSection] =
     useState<SettingsSection | null>("timer");
-  const [settings, setSettings] = useState<SettingsPreviewState>(
-    DEFAULT_SETTINGS_PREVIEW
-  );
-  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
-    if (typeof window === "undefined") return "light";
-    return window.matchMedia?.("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "light";
-  });
 
-  const [topics, setTopics] = useState<TopicPreview[]>(SAMPLE_TOPICS);
-  const [currentTopic, setCurrentTopic] = useState<TopicPreview>(
-    SAMPLE_TOPICS[0]
-  );
-  const [timerState, setTimerState] = useState<TimerPreviewState>(() =>
-    buildInitialTimerPreview(SAMPLE_TOPICS[0])
-  );
-  const [previousStateForUndo, setPreviousStateForUndo] =
-    useState<TimerPreviewState | null>(null);
-  const [resetSnackbarVisible, setResetSnackbarVisible] = useState(false);
+  const {
+    settings,
+    themeMode,
+    topics,
+    currentTopic,
+    timerState,
+    resetSnackbarVisible,
+    setResetSnackbarVisible,
+    metadata,
+    blueprints,
+    openWindows,
+    audioStatus,
+    liveStats,
+    lastError,
+    refreshLiveStats,
+    handleTogglePlay,
+    handleReset,
+    handleUndoReset,
+    handleSkip,
+    handleStopAlarm,
+    handleSelectTopic,
+    handleAddTopic,
+    handleDeleteTopic,
+    handleUpdateSettings,
+    handleChangeTheme,
+    handlePreviewAlarm,
+    handleResetAllPreviewSettings,
+  } = usePomodoroEngine();
 
-  const [metadata, setMetadata] = useState<AppMetadata | null>(null);
-  const [blueprints, setBlueprints] = useState<WindowBlueprint[]>([]);
-  const [openWindows, setOpenWindows] = useState<string[]>([]);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    root.classList.toggle("dark", themeMode === "dark" || themeMode === "amoled");
-    root.classList.toggle("amoled", themeMode === "amoled");
-  }, [themeMode]);
-
-  useEffect(() => {
-    let active = true;
-    Promise.all([
-      fetchAppMetadata(),
-      fetchWindowBlueprints(),
-      fetchOpenWindows(),
-    ])
-      .then(([meta, wins, open]) => {
-        if (!active) return;
-        setMetadata(meta);
-        setBlueprints(wins);
-        setOpenWindows(open);
-      })
-      .catch(() => {
-        // Fallback already handled inside lib/tauri.ts for non-Tauri environments
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const handleTogglePlay = () => {
-    setResetSnackbarVisible(false);
-    setTimerState((prev) => {
-      const nextRunning = !prev.running;
-      const nextProgress =
-        nextRunning && prev.progress === 0
-          ? prev.mode === "focus"
-            ? 0.22
-            : 0.35
-          : prev.progress;
-      return {
-        ...prev,
-        running: nextRunning,
-        showBrandTitle: false,
-        progress: nextProgress,
-      };
-    });
-  };
-
-  const handleReset = () => {
-    setPreviousStateForUndo(timerState);
-    setTimerState(buildInitialTimerPreview(currentTopic));
-    setResetSnackbarVisible(true);
-  };
-
-  const handleUndoReset = () => {
-    if (previousStateForUndo) {
-      setTimerState(previousStateForUndo);
+  const handleSelectTab = (tab: MainDestination) => {
+    setActiveTab(tab);
+    if (tab === "stats") {
+      void refreshLiveStats();
     }
-    setResetSnackbarVisible(false);
-  };
-
-  const handleSkip = () => {
-    setResetSnackbarVisible(false);
-    setTimerState((prev) => advanceVisualPreview(prev, currentTopic));
-  };
-
-  const handleSelectTopic = (topic: TopicPreview) => {
-    setCurrentTopic(topic);
-    setTimerState(buildInitialTimerPreview(topic));
-    setResetSnackbarVisible(false);
   };
 
   const handleOpenTopicSettings = () => {
     setActiveTab("settings");
     setSettingsSection("topics");
-  };
-
-  const handleAddTopic = (name: string) => {
-    const created: TopicPreview = {
-      id: `custom-${Date.now()}`,
-      name,
-      focusMinutes: settings.focusMinutes,
-      shortBreakMinutes: settings.shortBreakMinutes,
-      longBreakMinutes: settings.longBreakMinutes,
-      sessionsBeforeLongBreak: settings.sessionsBeforeLongBreak,
-    };
-    setTopics((prev) => [...prev, created]);
-  };
-
-  const handleDeleteTopic = (id: string) => {
-    setTopics((prev) => prev.filter((t) => t.id !== id));
-    if (currentTopic.id === id) {
-      setCurrentTopic(SAMPLE_TOPICS[0]);
-      setTimerState(buildInitialTimerPreview(SAMPLE_TOPICS[0]));
-    }
-  };
-
-  const handleResetAllPreviewSettings = () => {
-    setSettings(DEFAULT_SETTINGS_PREVIEW);
-    setTopics(SAMPLE_TOPICS);
-    setCurrentTopic(SAMPLE_TOPICS[0]);
-    setTimerState(buildInitialTimerPreview(SAMPLE_TOPICS[0]));
   };
 
   return (
@@ -230,6 +83,7 @@ export function MainWindow() {
             onReset={handleReset}
             onUndoReset={handleUndoReset}
             onSkip={handleSkip}
+            onStopAlarm={handleStopAlarm}
             onSelectTopic={handleSelectTopic}
             onOpenTopicSettings={handleOpenTopicSettings}
             snackbarVisible={resetSnackbarVisible}
@@ -237,19 +91,17 @@ export function MainWindow() {
           />
         )}
 
-        {activeTab === "stats" && <StatsScreen />}
+        {activeTab === "stats" && <StatsScreen liveStats={liveStats} />}
 
         {activeTab === "settings" && (
           <SettingsScreen
             selectedSection={settingsSection}
             onSelectSection={setSettingsSection}
             settings={settings}
-            onUpdateSettings={(patch) =>
-              setSettings((prev) => ({ ...prev, ...patch }))
-            }
+            onUpdateSettings={handleUpdateSettings}
             onResetAllPreviewSettings={handleResetAllPreviewSettings}
             themeMode={themeMode}
-            onChangeTheme={setThemeMode}
+            onChangeTheme={handleChangeTheme}
             topics={topics}
             currentTopicId={currentTopic.id}
             onAddTopic={handleAddTopic}
@@ -257,6 +109,9 @@ export function MainWindow() {
             metadata={metadata}
             blueprints={blueprints}
             openWindows={openWindows}
+            audioStatus={audioStatus}
+            onPreviewAlarm={handlePreviewAlarm}
+            errorMessage={lastError}
           />
         )}
       </div>
@@ -264,8 +119,7 @@ export function MainWindow() {
       <FloatingToolbar
         items={MAIN_DESTINATIONS}
         active={activeTab}
-        onSelect={setActiveTab}
-        tone={timerState.mode === "focus" ? "focus" : "break"}
+        onSelect={handleSelectTab}
       />
     </div>
   );

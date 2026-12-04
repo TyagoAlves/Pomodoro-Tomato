@@ -7,7 +7,11 @@
 
 import { useState } from "react";
 import { ListDetailLayout } from "../../components/m3/AdaptivePanes";
-import type { AppMetadata, WindowBlueprint } from "../../lib/tauri";
+import type {
+  AppMetadata,
+  AudioStatus,
+  WindowBlueprint,
+} from "../../lib/tauri";
 import type { TopicPreview } from "../timer/types";
 import { SettingsDetailPane } from "./SettingsDetailPane";
 import { SettingsMainPane } from "./SettingsMainPane";
@@ -32,6 +36,9 @@ interface SettingsScreenProps {
   metadata: AppMetadata | null;
   blueprints: WindowBlueprint[];
   openWindows: string[];
+  audioStatus?: AudioStatus;
+  onPreviewAlarm?: (soundLabel?: string, volume?: number) => void;
+  errorMessage?: string | null;
 }
 
 export function SettingsScreen({
@@ -49,6 +56,9 @@ export function SettingsScreen({
   metadata,
   blueprints,
   openWindows,
+  audioStatus,
+  onPreviewAlarm,
+  errorMessage,
 }: SettingsScreenProps) {
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
@@ -79,6 +89,9 @@ export function SettingsScreen({
             metadata={metadata}
             blueprints={blueprints}
             openWindows={openWindows}
+            audioStatus={audioStatus}
+            onPreviewAlarm={onPreviewAlarm}
+            errorMessage={errorMessage}
           />
         }
       />

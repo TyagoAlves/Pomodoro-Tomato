@@ -33,6 +33,7 @@ import {
 import {
   isTauriRuntime,
   type AppMetadata,
+  type AudioStatus,
   type WindowBlueprint,
 } from "../../lib/tauri";
 import type { TopicPreview } from "../timer/types";
@@ -58,6 +59,9 @@ interface SettingsDetailPaneProps {
   metadata: AppMetadata | null;
   blueprints: WindowBlueprint[];
   openWindows: string[];
+  audioStatus?: AudioStatus;
+  onPreviewAlarm?: (soundLabel?: string, volume?: number) => void;
+  errorMessage?: string | null;
 }
 
 function DetailHeader({
@@ -161,6 +165,9 @@ export function SettingsDetailPane({
   metadata,
   blueprints,
   openWindows,
+  audioStatus,
+  onPreviewAlarm,
+  errorMessage,
 }: SettingsDetailPaneProps) {
   const [newTopicName, setNewTopicName] = useState("");
   const [selectedSwatch, setSelectedSwatch] = useState("olive");
@@ -176,6 +183,14 @@ export function SettingsDetailPane({
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-6 pb-36 pt-5">
+      {errorMessage && (
+        <div
+          role="alert"
+          className="font-tomato-regular rounded-[18px] bg-md-error-container px-4 py-3 text-xs text-md-on-error-container"
+        >
+          {errorMessage}
+        </div>
+      )}
       {/* 1. TIMER SETTINGS */}
       {section === "timer" && (
         <>
@@ -308,7 +323,7 @@ export function SettingsDetailPane({
 
           <SegmentedListGroup>
             {topics.map((topic, idx) => {
-              const isDefault = topic.id === "default";
+              const isDefault = topic.id === "default" || topic.id === "1";
               const isActive = topic.id === currentTopicId;
               return (
                 <SegmentedListItem
@@ -353,7 +368,11 @@ export function SettingsDetailPane({
         <>
           <DetailHeader
             title="Alarm"
-            subtitle="Sound, volume & alerts (engine audio integration in S3)"
+            subtitle={
+              audioStatus?.status === "unavailable"
+                ? `Audio unavailable: ${audioStatus.reason}`
+                : "Sound, volume & native rodio alerts"
+            }
             onBack={onBack}
           />
 
@@ -392,9 +411,22 @@ export function SettingsDetailPane({
               <span className="font-tomato-expressive text-sm text-md-on-surface">
                 Alarm volume
               </span>
-              <span className="font-tomato-expressive text-xs tabular-nums text-md-primary">
-                {settings.alarmVolume}%
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-tomato-expressive text-xs tabular-nums text-md-primary">
+                  {settings.alarmVolume}%
+                </span>
+                {onPreviewAlarm && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onPreviewAlarm(settings.alarmSound, settings.alarmVolume)
+                    }
+                    className="font-tomato-expressive cursor-pointer rounded-full bg-md-secondary-container px-3 py-1 text-xs text-md-on-secondary-container transition-transform active:scale-95"
+                  >
+                    Preview
+                  </button>
+                )}
+              </div>
             </div>
             <input
               type="range"

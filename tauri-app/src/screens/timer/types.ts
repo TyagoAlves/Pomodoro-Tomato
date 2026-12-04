@@ -19,10 +19,13 @@ export interface TopicPreview {
 export interface TimerPreviewState {
   mode: TimerMode;
   running: boolean;
+  alarmRinging?: boolean;
+  canUndoReset?: boolean;
+  lastPersistenceError?: string | null;
   showBrandTitle: boolean;
   currentFocusCount: number;
   totalFocusCount: number;
-  progress: number; // 0..1 visual preview
+  progress: number; // 0..1
   timeStr: string;
   nextMode: TimerMode;
   nextTimeStr: string;
@@ -65,6 +68,17 @@ export const SAMPLE_TOPICS: TopicPreview[] = [
 
 export function formatMinutes(minutes: number): string {
   return `${String(minutes).padStart(2, "0")}:00`;
+}
+
+export function formatRemainingMs(remainingMs: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+  }
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
 export function buildInitialTimerPreview(

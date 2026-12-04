@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  BellOff,
   Check,
   Pause,
   Play,
@@ -28,6 +29,7 @@ interface TimerMainPaneProps {
   onReset: () => void;
   onUndoReset: () => void;
   onSkip: () => void;
+  onStopAlarm?: () => void;
   onSelectTopic: (topic: TopicPreview) => void;
   onOpenTopicSettings: () => void;
   snackbarVisible: boolean;
@@ -62,6 +64,7 @@ export function TimerMainPane({
   onReset,
   onUndoReset,
   onSkip,
+  onStopAlarm,
   onSelectTopic,
   onOpenTopicSettings,
   snackbarVisible,
@@ -263,6 +266,18 @@ export function TimerMainPane({
             )}
           </button>
         </div>
+
+        {/* Stop Alarm Banner when AlarmRinging */}
+        {timerState.alarmRinging && onStopAlarm && (
+          <button
+            type="button"
+            onClick={onStopAlarm}
+            className="font-tomato-expressive mt-3 flex cursor-pointer items-center gap-2 rounded-full bg-md-error px-5 py-2.5 text-sm text-md-on-error shadow-md transition-transform active:scale-95"
+          >
+            <BellOff className="h-4 w-4" aria-hidden="true" />
+            <span>Stop alarm</span>
+          </button>
+        )}
 
         {/* Expressive ButtonGroup: Play/Pause (128x96), Reset (96x96), Skip (64x96) */}
         <div

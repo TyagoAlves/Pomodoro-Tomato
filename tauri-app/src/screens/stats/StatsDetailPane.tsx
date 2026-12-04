@@ -11,6 +11,7 @@ import {
   formatDurationHm,
   PERIOD_SAMPLES,
   YEAR_HEATMAP_SAMPLE,
+  type PeriodStatsSample,
   type StatsPeriod,
 } from "./sampleData";
 import {
@@ -22,6 +23,8 @@ import {
 
 interface StatsDetailPaneProps {
   period: StatsPeriod | null;
+  periodData?: PeriodStatsSample | null;
+  isLive?: boolean;
   onBack: () => void;
 }
 
@@ -36,7 +39,12 @@ const HEATMAP_LEVELS = [
 /**
  * Detail pane mirroring LastWeekScreen.kt, LastMonthScreen.kt, and LastYearScreen.kt.
  */
-export function StatsDetailPane({ period, onBack }: StatsDetailPaneProps) {
+export function StatsDetailPane({
+  period,
+  periodData,
+  isLive = false,
+  onBack,
+}: StatsDetailPaneProps) {
   if (!period) {
     return (
       <DetailPlaceholder
@@ -46,7 +54,7 @@ export function StatsDetailPane({ period, onBack }: StatsDetailPaneProps) {
     );
   }
 
-  const sample = PERIOD_SAMPLES[period];
+  const sample = periodData ?? PERIOD_SAMPLES[period];
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 px-6 pb-36 pt-5">
@@ -65,7 +73,9 @@ export function StatsDetailPane({ period, onBack }: StatsDetailPaneProps) {
             {sample.title}
           </h2>
           <p className="font-tomato-regular text-xs text-md-on-surface-variant">
-            Stats · Dados demonstrativos (S2.3)
+            {isLive
+              ? "Stats · Dados persistidos em SQLite"
+              : "Stats · Dados demonstrativos (S2.3)"}
           </p>
         </div>
       </header>

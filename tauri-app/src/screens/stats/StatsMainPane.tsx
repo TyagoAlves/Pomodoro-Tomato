@@ -13,6 +13,7 @@ import {
   LAST_YEAR_SAMPLE,
   LIFETIME_FOCUS_MINUTES_SAMPLE,
   TODAY_STATS_SAMPLE,
+  type PeriodStatsSample,
   type StatsPeriod,
 } from "./sampleData";
 import { TimeColumnChart, TimeLineChart } from "./StatsCharts";
@@ -20,6 +21,9 @@ import { TimeColumnChart, TimeLineChart } from "./StatsCharts";
 interface StatsMainPaneProps {
   selectedPeriod: StatsPeriod | null;
   onSelectPeriod: (period: StatsPeriod) => void;
+  todayStats?: { focusMinutes: number; breakMinutes: number };
+  periods?: Record<StatsPeriod, PeriodStatsSample>;
+  lifetimeFocusMinutes?: number;
 }
 
 /**
@@ -33,7 +37,13 @@ interface StatsMainPaneProps {
 export function StatsMainPane({
   selectedPeriod,
   onSelectPeriod,
+  todayStats = TODAY_STATS_SAMPLE,
+  periods,
+  lifetimeFocusMinutes = LIFETIME_FOCUS_MINUTES_SAMPLE,
 }: StatsMainPaneProps) {
+  const weekData = periods?.last_week ?? LAST_WEEK_SAMPLE;
+  const monthData = periods?.last_month ?? LAST_MONTH_SAMPLE;
+  const yearData = periods?.last_year ?? LAST_YEAR_SAMPLE;
   const cardRing = (period: StatsPeriod) =>
     selectedPeriod === period
       ? "ring-2 ring-inset ring-md-primary/70"
@@ -56,13 +66,13 @@ export function StatsMainPane({
           <div className="rounded-[24px] bg-md-primary-container p-4 text-md-on-primary-container">
             <p className="font-tomato-expressive text-sm">Focus</p>
             <p className="font-tomato-expressive mt-1 text-[30px] leading-9 tabular-nums">
-              {formatDurationHm(TODAY_STATS_SAMPLE.focusMinutes)}
+              {formatDurationHm(todayStats.focusMinutes)}
             </p>
           </div>
           <div className="rounded-[24px] bg-md-tertiary-container p-4 text-md-on-tertiary-container">
             <p className="font-tomato-expressive text-sm">Break</p>
             <p className="font-tomato-expressive mt-1 text-[30px] leading-9 tabular-nums">
-              {formatDurationHm(TODAY_STATS_SAMPLE.breakMinutes)}
+              {formatDurationHm(todayStats.breakMinutes)}
             </p>
           </div>
         </div>
@@ -79,7 +89,7 @@ export function StatsMainPane({
         >
           <div className="flex items-center justify-between">
             <h3 className="font-tomato-topbar text-xl text-md-on-surface">
-              {LAST_WEEK_SAMPLE.title}
+              {weekData.title}
             </h3>
             <BarChart2
               className="h-5 w-5 text-md-on-surface-variant"
@@ -88,15 +98,15 @@ export function StatsMainPane({
           </div>
           <div className="flex items-baseline gap-2">
             <span className="font-tomato-expressive text-3xl tabular-nums text-md-on-surface">
-              {formatDurationHm(LAST_WEEK_SAMPLE.avgFocusMinutesPerDay)}
+              {formatDurationHm(weekData.avgFocusMinutesPerDay)}
             </span>
             <span className="font-tomato-expressive text-xs text-md-on-surface-variant">
               focus per day (avg)
             </span>
           </div>
           <TimeColumnChart
-            data={LAST_WEEK_SAMPLE.series}
-            goalMinutes={LAST_WEEK_SAMPLE.goalMinutes}
+            data={weekData.series}
+            goalMinutes={weekData.goalMinutes}
             compact
             barVariant="wide"
             ariaLabel="Gráfico semanal de foco"
@@ -112,7 +122,7 @@ export function StatsMainPane({
         >
           <div className="flex items-center justify-between">
             <h3 className="font-tomato-topbar text-xl text-md-on-surface">
-              {LAST_MONTH_SAMPLE.title}
+              {monthData.title}
             </h3>
             <BarChart2
               className="h-5 w-5 text-md-on-surface-variant"
@@ -121,15 +131,15 @@ export function StatsMainPane({
           </div>
           <div className="flex items-baseline gap-2">
             <span className="font-tomato-expressive text-3xl tabular-nums text-md-on-surface">
-              {formatDurationHm(LAST_MONTH_SAMPLE.avgFocusMinutesPerDay)}
+              {formatDurationHm(monthData.avgFocusMinutesPerDay)}
             </span>
             <span className="font-tomato-expressive text-xs text-md-on-surface-variant">
               focus per day (avg)
             </span>
           </div>
           <TimeColumnChart
-            data={LAST_MONTH_SAMPLE.series}
-            goalMinutes={LAST_MONTH_SAMPLE.goalMinutes}
+            data={monthData.series}
+            goalMinutes={monthData.goalMinutes}
             compact
             barVariant="slim"
             ariaLabel="Gráfico mensal de foco"
@@ -145,7 +155,7 @@ export function StatsMainPane({
         >
           <div className="flex items-center justify-between">
             <h3 className="font-tomato-topbar text-xl text-md-on-surface">
-              {LAST_YEAR_SAMPLE.title}
+              {yearData.title}
             </h3>
             <BarChart2
               className="h-5 w-5 text-md-on-surface-variant"
@@ -154,15 +164,15 @@ export function StatsMainPane({
           </div>
           <div className="flex items-baseline gap-2">
             <span className="font-tomato-expressive text-3xl tabular-nums text-md-on-surface">
-              {formatDurationHm(LAST_YEAR_SAMPLE.avgFocusMinutesPerDay)}
+              {formatDurationHm(yearData.avgFocusMinutesPerDay)}
             </span>
             <span className="font-tomato-expressive text-xs text-md-on-surface-variant">
               focus per day (avg)
             </span>
           </div>
           <TimeLineChart
-            data={LAST_YEAR_SAMPLE.series}
-            goalMinutes={LAST_YEAR_SAMPLE.goalMinutes}
+            data={yearData.series}
+            goalMinutes={yearData.goalMinutes}
             compact
             ariaLabel="Gráfico anual de foco"
           />
@@ -179,7 +189,7 @@ export function StatsMainPane({
         </h3>
         <div className="flex items-baseline gap-2">
           <span className="font-tomato-expressive text-3xl tabular-nums text-md-on-surface">
-            {formatDurationHm(LIFETIME_FOCUS_MINUTES_SAMPLE)}
+            {formatDurationHm(lifetimeFocusMinutes)}
           </span>
           <span className="font-tomato-expressive text-xs text-md-on-surface-variant">
             total

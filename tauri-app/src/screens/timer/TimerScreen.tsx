@@ -19,6 +19,7 @@ interface TimerScreenProps {
   onReset: () => void;
   onUndoReset: () => void;
   onSkip: () => void;
+  onStopAlarm?: () => void;
   onSelectTopic: (topic: TopicPreview) => void;
   onOpenTopicSettings: () => void;
   snackbarVisible: boolean;
