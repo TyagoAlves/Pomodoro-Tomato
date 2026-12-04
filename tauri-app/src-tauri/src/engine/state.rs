@@ -75,6 +75,7 @@ pub struct PomodoroStateMachine {
     boot_id: String,
     flush_seq: u64,
     topic: TopicTimerConfig,
+    pending_topic_config: Option<TopicTimerConfig>,
     mode: TimerMode,
     status: TimerStatus,
     base_remaining_ms: u64,
@@ -108,6 +109,7 @@ impl PomodoroStateMachine {
             boot_id: generate_boot_id(),
             flush_seq: 0,
             topic,
+            pending_topic_config: None,
             mode: TimerMode::Focus,
             status: TimerStatus::Idle,
             base_remaining_ms: total_ms,
@@ -283,6 +285,39 @@ impl PomodoroStateMachine {
 
     pub fn is_running(&self) -> bool {
         self.recovery_failed.is_none() && self.status == TimerStatus::Running
+    }
+
+    pub fn topic_id(&self) -> i64 {
+        self.topic.id
+    }
+
+    /// Applies an updated topic configuration after SQLite commit confirmation (S3.3 4.1):
+    /// - Inactive topic: no-op, returns `None`.
+    /// - Active topic in `Idle`: applies immediately without restarting the actor and returns `Some(snapshot)`.
+    /// - Active topic in `Running`/`Paused`/`AlarmRinging`: stores `pending_topic_config` without
+    ///   mutating the active session; takes effect on the next explicit cycle reset/start.
+    pub fn apply_updated_topic_config(
+        &mut self,
+        updated: TopicTimerConfig,
+        now: Instant,
+    ) -> Option<TimerSnapshot> {
+        if updated.id != self.topic.id {
+            return None;
+        }
+        if self.status == TimerStatus::Idle {
+            self.topic = updated;
+            self.pending_topic_config = None;
+            let duration = self.topic.duration_for(self.mode);
+            self.total_ms = duration;
+            self.base_remaining_ms = duration;
+            self.last_captured_remaining_ms = duration;
+            self.total_focus_count = self.topic.safe_session_length();
+            self.bump_revision(now);
+            Some(self.snapshot(now))
+        } else {
+            self.pending_topic_config = Some(updated);
+            None
+        }
     }
 
     pub fn current_remaining_ms(&self, now: Instant) -> u64 {
@@ -543,6 +578,18 @@ impl PomodoroStateMachine {
         } else {
             self.status = TimerStatus::Idle;
             self.started_at = None;
+            if self.mode == TimerMode::Focus && self.current_focus_count == 1 {
+                if let Some(pending) = self.pending_topic_config.take() {
+                    if pending.id == self.topic.id {
+                        self.topic = pending;
+                        let focus_ms = self.topic.duration_for(TimerMode::Focus);
+                        self.total_ms = focus_ms;
+                        self.base_remaining_ms = focus_ms;
+                        self.last_captured_remaining_ms = focus_ms;
+                        self.total_focus_count = self.topic.safe_session_length();
+                    }
+                }
+            }
             self.snapshot_dirty = true;
             Some(self.build_persistence_intent(None))
         };
@@ -575,6 +622,12 @@ impl PomodoroStateMachine {
             total_focus_count: self.total_focus_count,
             show_brand_title: self.show_brand_title,
         });
+
+        if let Some(pending) = self.pending_topic_config.take() {
+            if pending.id == self.topic.id {
+                self.topic = pending;
+            }
+        }
 
         let focus_ms = self.topic.duration_for(TimerMode::Focus);
         self.mode = TimerMode::Focus;
@@ -694,6 +747,7 @@ impl PomodoroStateMachine {
         }
 
         self.topic = topic;
+        self.pending_topic_config = None;
         self.undo_snapshot = None;
         let focus_ms = self.topic.duration_for(TimerMode::Focus);
         self.mode = TimerMode::Focus;

@@ -15,14 +15,21 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 
+pub mod bootstrap;
 pub mod db;
 pub mod engine;
 pub mod windows;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use engine::persistence::NoopPersistence;
-use engine::types::{RecoveryOutcome, TimerSnapshot, TopicTimerConfig};
+use bootstrap::{bootstrap_runtime, BootstrapReadiness};
+use db::repository::{
+    SqliteDomainRepository, StatsPeriod, StatsRangeResult, StatsSummary, TopicRecord,
+    TopicUpsertInput,
+};
+use db::SqliteTarget;
+use engine::types::{TimerSnapshot, TopicTimerConfig};
 use engine::{PomodoroEngineHandle, TIMER_STATE_EVENT};
 use serde::Serialize;
 use tauri::{Emitter, Manager};
@@ -44,7 +51,7 @@ pub fn build_app_metadata() -> AppMetadata {
         version: env!("CARGO_PKG_VERSION"),
         license: "GPL-3.0-or-later",
         original_author: "Nishant Mishra",
-        migration_phase: "S3.1",
+        migration_phase: "S3.3",
     }
 }
 
@@ -115,26 +122,120 @@ async fn set_active_topic(
     engine.set_topic(topic).await
 }
 
+#[tauri::command]
+async fn list_topics(
+    repo: tauri::State<'_, SqliteDomainRepository>,
+) -> Result<Vec<TopicRecord>, String> {
+    repo.list_topics().await
+}
+
+#[tauri::command]
+async fn create_topic(
+    input: TopicUpsertInput,
+    repo: tauri::State<'_, SqliteDomainRepository>,
+) -> Result<TopicRecord, String> {
+    repo.create_topic(input).await
+}
+
+#[tauri::command]
+async fn update_topic(
+    id: i64,
+    input: TopicUpsertInput,
+    engine: tauri::State<'_, PomodoroEngineHandle>,
+    repo: tauri::State<'_, SqliteDomainRepository>,
+) -> Result<TopicRecord, String> {
+    engine
+        .update_topic_coordinated(id, input, Arc::new(repo.inner().clone()))
+        .await
+}
+
+#[tauri::command]
+async fn delete_topic(
+    topic_id: i64,
+    engine: tauri::State<'_, PomodoroEngineHandle>,
+    repo: tauri::State<'_, SqliteDomainRepository>,
+) -> Result<(), String> {
+    engine
+        .delete_topic_coordinated(topic_id, Arc::new(repo.inner().clone()))
+        .await
+}
+
+#[tauri::command]
+async fn get_preference(
+    key: String,
+    repo: tauri::State<'_, SqliteDomainRepository>,
+) -> Result<Option<String>, String> {
+    repo.get_preference(key).await
+}
+
+#[tauri::command]
+async fn get_all_preferences(
+    repo: tauri::State<'_, SqliteDomainRepository>,
+) -> Result<BTreeMap<String, String>, String> {
+    repo.get_all_preferences().await
+}
+
+#[tauri::command]
+async fn set_preference(
+    key: String,
+    value: String,
+    repo: tauri::State<'_, SqliteDomainRepository>,
+) -> Result<(), String> {
+    repo.set_preference(key, value).await
+}
+
+#[tauri::command]
+async fn get_stats_summary(
+    period: StatsPeriod,
+    topic_id: Option<i64>,
+    repo: tauri::State<'_, SqliteDomainRepository>,
+) -> Result<StatsSummary, String> {
+    repo.get_stats_summary(period, topic_id).await
+}
+
+#[tauri::command]
+async fn get_stats_range(
+    start_date: String,
+    end_date: String,
+    topic_id: Option<i64>,
+    repo: tauri::State<'_, SqliteDomainRepository>,
+) -> Result<StatsRangeResult, String> {
+    repo.get_stats_range(start_date, end_date, topic_id).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
+            let app_data_dir = app.path().app_data_dir().map_err(|err| {
+                Box::new(std::io::Error::other(format!(
+                    "Bootstrap failed: unable to resolve app_data_dir: {err}"
+                )))
+            })?;
+            let db_path = app_data_dir.join("tomato.db");
             let app_handle = app.handle().clone();
-            let (engine_handle, recovery_outcome) = tauri::async_runtime::block_on(async move {
-                PomodoroEngineHandle::spawn(
-                    TopicTimerConfig::default(),
-                    Arc::new(NoopPersistence),
-                    move |snapshot| {
-                        let _ = app_handle.emit(TIMER_STATE_EVENT, snapshot);
-                    },
-                )
-                .await
-            });
-            if let RecoveryOutcome::Failed(err) = recovery_outcome {
-                eprintln!("[tomato-engine] startup recovery failed: {err}");
+
+            let readiness = tauri::async_runtime::block_on(bootstrap_runtime(
+                SqliteTarget::File(db_path),
+                move |snapshot| {
+                    let _ = app_handle.emit(TIMER_STATE_EVENT, snapshot);
+                },
+            ));
+
+            match readiness {
+                BootstrapReadiness::Ready(bundle) => {
+                    app.manage(bundle.engine);
+                    app.manage(bundle.repository);
+                    app.manage(bundle.persistence);
+                    Ok(())
+                }
+                BootstrapReadiness::Failed(reason) => Err(Box::new(std::io::Error::other(
+                    format!("Bootstrap failed (fail-closed): {reason}"),
+                ))),
+                BootstrapReadiness::Timeout => Err(Box::new(std::io::Error::other(
+                    "Bootstrap failed (fail-closed): readiness barrier timed out",
+                ))),
             }
-            app.manage(engine_handle);
-            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_app_metadata,
@@ -146,7 +247,16 @@ pub fn run() {
             undo_reset,
             skip_timer,
             stop_alarm,
-            set_active_topic
+            set_active_topic,
+            list_topics,
+            create_topic,
+            update_topic,
+            delete_topic,
+            get_preference,
+            get_all_preferences,
+            set_preference,
+            get_stats_summary,
+            get_stats_range
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tomato Tauri application");
@@ -162,6 +272,6 @@ mod tests {
         assert_eq!(meta.name, "Tomato");
         assert_eq!(meta.license, "GPL-3.0-or-later");
         assert_eq!(meta.original_author, "Nishant Mishra");
-        assert_eq!(meta.migration_phase, "S3.1");
+        assert_eq!(meta.migration_phase, "S3.3");
     }
 }

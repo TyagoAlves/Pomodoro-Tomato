@@ -16,8 +16,12 @@
  */
 
 pub mod migrations;
+pub mod repository;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use chrono::Utc;
@@ -29,6 +33,10 @@ use crate::engine::types::{
     ElapsedFlush, PersistedTimerSnapshot, StatBucket, TimerMode, TimerStatus, TopicTimerConfig,
 };
 use migrations::{initialize_and_migrate, TIMER_SNAPSHOT_SCHEMA_VERSION};
+pub use repository::{
+    DailyStatAggregate, DomainWriteError, SqliteDomainRepository, StatsPeriod, StatsRangeResult,
+    StatsSummary, TopicRecord, TopicUpsertInput,
+};
 
 pub const DEFAULT_DB_OP_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -49,7 +57,7 @@ pub struct DailyStatRow {
     pub break_time_ms: u64,
 }
 
-enum DbCommand {
+pub(crate) enum DbCommand {
     CommitCheckpoint {
         flushes: Vec<ElapsedFlush>,
         snapshot: Option<PersistedTimerSnapshot>,
@@ -62,9 +70,33 @@ enum DbCommand {
         topic_id: i64,
         reply: oneshot::Sender<Result<Option<TopicTimerConfig>, String>>,
     },
+    ListTopics {
+        reply: oneshot::Sender<Result<Vec<TopicRecord>, String>>,
+    },
+    GetTopic {
+        topic_id: i64,
+        reply: oneshot::Sender<Result<Option<TopicRecord>, String>>,
+    },
+    CreateTopicRecord {
+        input: TopicUpsertInput,
+        reply: oneshot::Sender<Result<TopicRecord, String>>,
+    },
+    UpdateTopicRecord {
+        topic_id: i64,
+        input: TopicUpsertInput,
+        reply: oneshot::Sender<Result<TopicRecord, String>>,
+    },
     GetPreference {
         key: String,
         reply: oneshot::Sender<Result<Option<String>, String>>,
+    },
+    GetAllPreferences {
+        reply: oneshot::Sender<Result<BTreeMap<String, String>, String>>,
+    },
+    SetPreference {
+        key: String,
+        value: String,
+        reply: oneshot::Sender<Result<(), String>>,
     },
     CreateTopic {
         name: String,
@@ -83,8 +115,17 @@ enum DbCommand {
         topic_id: i64,
         reply: oneshot::Sender<Result<Option<DailyStatRow>, String>>,
     },
+    GetStatsRange {
+        start_date: String,
+        end_date: String,
+        topic_id: Option<i64>,
+        reply: oneshot::Sender<Result<StatsRangeResult, String>>,
+    },
     CountAppliedFlushes {
         reply: oneshot::Sender<Result<i64, String>>,
+    },
+    Shutdown {
+        reply: oneshot::Sender<()>,
     },
     #[cfg(test)]
     SimulateSlowOp {
@@ -92,7 +133,9 @@ enum DbCommand {
         reply: oneshot::Sender<Result<(), String>>,
     },
     #[cfg(test)]
-    ForceShutdown { reply: oneshot::Sender<()> },
+    ForceShutdown {
+        reply: oneshot::Sender<()>,
+    },
 }
 
 /// Concrete asynchronous `EnginePersistence` backed by a dedicated OS thread owning
@@ -101,6 +144,7 @@ enum DbCommand {
 pub struct SqliteEnginePersistence {
     tx: mpsc::Sender<DbCommand>,
     op_timeout: Duration,
+    worker_join: Arc<Mutex<Option<JoinHandle<()>>>>,
 }
 
 impl SqliteEnginePersistence {
@@ -116,7 +160,7 @@ impl SqliteEnginePersistence {
         let (tx, mut rx) = mpsc::channel::<DbCommand>(64);
         let (init_tx, init_rx) = std::sync::mpsc::channel::<Result<(), String>>();
 
-        std::thread::Builder::new()
+        let handle = std::thread::Builder::new()
             .name("tomato-sqlite-worker".to_string())
             .spawn(move || {
                 let open_res = (|| -> Result<Connection, String> {
@@ -174,8 +218,36 @@ impl SqliteEnginePersistence {
                             let res = handle_load_topic_config(&conn, topic_id);
                             let _ = reply.send(res);
                         }
+                        DbCommand::ListTopics { reply } => {
+                            let res = handle_list_topics(&conn);
+                            let _ = reply.send(res);
+                        }
+                        DbCommand::GetTopic { topic_id, reply } => {
+                            let res = handle_get_topic(&conn, topic_id);
+                            let _ = reply.send(res);
+                        }
+                        DbCommand::CreateTopicRecord { input, reply } => {
+                            let res = handle_create_topic_record(&mut conn, &input);
+                            let _ = reply.send(res);
+                        }
+                        DbCommand::UpdateTopicRecord {
+                            topic_id,
+                            input,
+                            reply,
+                        } => {
+                            let res = handle_update_topic_record(&mut conn, topic_id, &input);
+                            let _ = reply.send(res);
+                        }
                         DbCommand::GetPreference { key, reply } => {
                             let res = handle_get_preference(&conn, &key);
+                            let _ = reply.send(res);
+                        }
+                        DbCommand::GetAllPreferences { reply } => {
+                            let res = handle_get_all_preferences(&conn);
+                            let _ = reply.send(res);
+                        }
+                        DbCommand::SetPreference { key, value, reply } => {
+                            let res = handle_set_preference(&mut conn, &key, &value);
                             let _ = reply.send(res);
                         }
                         DbCommand::CreateTopic { name, reply } => {
@@ -187,7 +259,7 @@ impl SqliteEnginePersistence {
                             let _ = reply.send(res);
                         }
                         DbCommand::DeleteTopic { topic_id, reply } => {
-                            let res = handle_delete_topic(&conn, topic_id);
+                            let res = handle_delete_topic(&mut conn, topic_id);
                             let _ = reply.send(res);
                         }
                         DbCommand::GetStat {
@@ -198,11 +270,25 @@ impl SqliteEnginePersistence {
                             let res = handle_get_stat(&conn, &date, topic_id);
                             let _ = reply.send(res);
                         }
+                        DbCommand::GetStatsRange {
+                            start_date,
+                            end_date,
+                            topic_id,
+                            reply,
+                        } => {
+                            let res =
+                                handle_get_stats_range(&conn, &start_date, &end_date, topic_id);
+                            let _ = reply.send(res);
+                        }
                         DbCommand::CountAppliedFlushes { reply } => {
                             let res = conn
                                 .query_row("SELECT COUNT(*) FROM applied_flush", [], |r| r.get(0))
                                 .map_err(|e| format!("Failed to count applied_flush: {e}"));
                             let _ = reply.send(res);
+                        }
+                        DbCommand::Shutdown { reply } => {
+                            let _ = reply.send(());
+                            break;
                         }
                         #[cfg(test)]
                         DbCommand::SimulateSlowOp { delay, reply } => {
@@ -219,14 +305,56 @@ impl SqliteEnginePersistence {
             })
             .map_err(|e| format!("Failed to spawn tomato-sqlite-worker thread: {e}"))?;
 
-        init_rx
-            .recv()
-            .map_err(|_| "SQLite persistence worker terminated during startup".to_string())??;
-
-        Ok(Self { tx, op_timeout })
+        match init_rx.recv() {
+            Ok(Ok(())) => Ok(Self {
+                tx,
+                op_timeout,
+                worker_join: Arc::new(Mutex::new(Some(handle))),
+            }),
+            Ok(Err(err)) => {
+                let _ = handle.join();
+                Err(err)
+            }
+            Err(_) => {
+                let _ = handle.join();
+                Err("SQLite persistence worker terminated during startup".to_string())
+            }
+        }
     }
 
-    async fn execute<T>(
+    /// Returns a domain repository sharing the exact same dedicated SQLite worker thread.
+    pub fn repository(&self) -> SqliteDomainRepository {
+        SqliteDomainRepository::new(self.tx.clone(), self.op_timeout)
+    }
+
+    /// Requests immediate worker loop termination and awaits confirmation that the OS thread
+    /// (and its exclusive `rusqlite::Connection`) has fully exited.
+    pub async fn shutdown_and_join(&self) {
+        let (reply, rx) = oneshot::channel();
+        let _ = self.tx.send(DbCommand::Shutdown { reply }).await;
+        let _ = rx.await;
+
+        let handle_opt = self.worker_join.lock().ok().and_then(|mut g| g.take());
+        if let Some(handle) = handle_opt {
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = handle.join();
+            })
+            .await;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_worker_finished(&self) -> bool {
+        match self.worker_join.lock() {
+            Ok(guard) => match guard.as_ref() {
+                None => true,
+                Some(h) => h.is_finished(),
+            },
+            Err(_) => true,
+        }
+    }
+
+    pub(crate) async fn execute<T>(
         tx: mpsc::Sender<DbCommand>,
         op_timeout: Duration,
         build_cmd: impl FnOnce(oneshot::Sender<Result<T, String>>) -> DbCommand,
@@ -243,6 +371,37 @@ impl SqliteEnginePersistence {
         })
         .await
         .map_err(|_| "SQLite persistence operation timed out".to_string())?
+    }
+
+    pub(crate) async fn execute_classified<T>(
+        tx: mpsc::Sender<DbCommand>,
+        op_timeout: Duration,
+        build_cmd: impl FnOnce(oneshot::Sender<Result<T, String>>) -> DbCommand,
+    ) -> Result<T, DomainWriteError> {
+        let (reply, rx) = oneshot::channel();
+        let cmd = build_cmd(reply);
+
+        let waited = tokio::time::timeout(op_timeout, async move {
+            tx.send(cmd).await.map_err(|_| {
+                DomainWriteError::Ambiguous(
+                    "SQLite persistence worker terminated unexpectedly".to_string(),
+                )
+            })?;
+            let worker_res = rx.await.map_err(|_| {
+                DomainWriteError::Ambiguous(
+                    "SQLite persistence worker terminated unexpectedly".to_string(),
+                )
+            })?;
+            worker_res.map_err(DomainWriteError::Deterministic)
+        })
+        .await;
+
+        match waited {
+            Ok(inner) => inner,
+            Err(_) => Err(DomainWriteError::Ambiguous(
+                "SQLite persistence operation timed out".to_string(),
+            )),
+        }
     }
 
     pub async fn get_preference(&self, key: impl Into<String>) -> Result<Option<String>, String> {
@@ -735,6 +894,176 @@ fn handle_load_topic_config(
     }))
 }
 
+fn map_topic_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<(i64, String, String, String, i64, i64, i64, i64, i64, i64)> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+        row.get(6)?,
+        row.get(7)?,
+        row.get(8)?,
+        row.get(9)?,
+    ))
+}
+
+fn decode_topic_record(
+    tuple: (i64, String, String, String, i64, i64, i64, i64, i64, i64),
+) -> Result<TopicRecord, String> {
+    let (id, name, color_hex, shape, focus_ms, short_ms, long_ms, session_len, autostart, dnd) =
+        tuple;
+    Ok(TopicRecord {
+        id,
+        name,
+        color_hex,
+        shape,
+        focus_time_ms: from_sqlite_u64_positive(focus_ms, "topic.focus_time_ms")?,
+        short_break_time_ms: from_sqlite_u64_positive(short_ms, "topic.short_break_time_ms")?,
+        long_break_time_ms: from_sqlite_u64_positive(long_ms, "topic.long_break_time_ms")?,
+        session_length: from_sqlite_u32_min1(session_len, "topic.session_length")?,
+        autostart_next_session: autostart != 0,
+        dnd_enabled: dnd != 0,
+    })
+}
+
+fn handle_list_topics(conn: &Connection) -> Result<Vec<TopicRecord>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, name, color_hex, shape, focus_time_ms, short_break_time_ms, long_break_time_ms, session_length, autostart_next_session, dnd_enabled
+             FROM topic ORDER BY id ASC",
+        )
+        .map_err(|e| format!("Failed to prepare list_topics query: {e}"))?;
+
+    let rows = stmt
+        .query_map([], map_topic_row)
+        .map_err(|e| format!("Failed to execute list_topics query: {e}"))?;
+
+    let mut topics = Vec::new();
+    for row_res in rows {
+        let tuple = row_res.map_err(|e| format!("Failed to read topic row: {e}"))?;
+        topics.push(decode_topic_record(tuple)?);
+    }
+    Ok(topics)
+}
+
+fn handle_get_topic(conn: &Connection, topic_id: i64) -> Result<Option<TopicRecord>, String> {
+    let row_opt = conn
+        .query_row(
+            "SELECT id, name, color_hex, shape, focus_time_ms, short_break_time_ms, long_break_time_ms, session_length, autostart_next_session, dnd_enabled
+             FROM topic WHERE id = ?1",
+            params![topic_id],
+            map_topic_row,
+        )
+        .optional()
+        .map_err(|e| format!("Failed to load topic {topic_id}: {e}"))?;
+
+    match row_opt {
+        Some(tuple) => Ok(Some(decode_topic_record(tuple)?)),
+        None => Ok(None),
+    }
+}
+
+fn handle_create_topic_record(
+    conn: &mut Connection,
+    input: &TopicUpsertInput,
+) -> Result<TopicRecord, String> {
+    let validated = input.validate()?;
+    let focus_i64 = to_sqlite_i64(validated.focus_time_ms, "topic.focus_time_ms")?;
+    let short_i64 = to_sqlite_i64(validated.short_break_time_ms, "topic.short_break_time_ms")?;
+    let long_i64 = to_sqlite_i64(validated.long_break_time_ms, "topic.long_break_time_ms")?;
+    let session_i64 = i64::from(validated.session_length);
+    let autostart_i64 = i64::from(validated.autostart_next_session);
+    let dnd_i64 = i64::from(validated.dnd_enabled);
+
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| format!("Failed to begin create_topic transaction: {e}"))?;
+
+    tx.execute(
+        "INSERT INTO topic (name, color_hex, shape, focus_time_ms, short_break_time_ms, long_break_time_ms, session_length, autostart_next_session, dnd_enabled)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            validated.name,
+            validated.color_hex,
+            validated.shape,
+            focus_i64,
+            short_i64,
+            long_i64,
+            session_i64,
+            autostart_i64,
+            dnd_i64
+        ],
+    )
+    .map_err(|e| format!("Failed to create topic '{}': {e}", validated.name))?;
+
+    let id = tx.last_insert_rowid();
+    tx.commit()
+        .map_err(|e| format!("Failed to commit create_topic transaction: {e}"))?;
+
+    handle_get_topic(conn, id)?
+        .ok_or_else(|| format!("Integrity error: newly created topic {id} could not be read back"))
+}
+
+fn handle_update_topic_record(
+    conn: &mut Connection,
+    topic_id: i64,
+    input: &TopicUpsertInput,
+) -> Result<TopicRecord, String> {
+    let validated = input.validate()?;
+    let focus_i64 = to_sqlite_i64(validated.focus_time_ms, "topic.focus_time_ms")?;
+    let short_i64 = to_sqlite_i64(validated.short_break_time_ms, "topic.short_break_time_ms")?;
+    let long_i64 = to_sqlite_i64(validated.long_break_time_ms, "topic.long_break_time_ms")?;
+    let session_i64 = i64::from(validated.session_length);
+    let autostart_i64 = i64::from(validated.autostart_next_session);
+    let dnd_i64 = i64::from(validated.dnd_enabled);
+
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| format!("Failed to begin update_topic transaction: {e}"))?;
+
+    let updated_rows = tx
+        .execute(
+            "UPDATE topic
+             SET name = ?2,
+                 color_hex = ?3,
+                 shape = ?4,
+                 focus_time_ms = ?5,
+                 short_break_time_ms = ?6,
+                 long_break_time_ms = ?7,
+                 session_length = ?8,
+                 autostart_next_session = ?9,
+                 dnd_enabled = ?10
+             WHERE id = ?1",
+            params![
+                topic_id,
+                validated.name,
+                validated.color_hex,
+                validated.shape,
+                focus_i64,
+                short_i64,
+                long_i64,
+                session_i64,
+                autostart_i64,
+                dnd_i64
+            ],
+        )
+        .map_err(|e| format!("Failed to update topic {topic_id}: {e}"))?;
+
+    if updated_rows == 0 {
+        return Err(format!("Topic {topic_id} does not exist"));
+    }
+
+    tx.commit()
+        .map_err(|e| format!("Failed to commit update_topic transaction: {e}"))?;
+
+    handle_get_topic(conn, topic_id)?
+        .ok_or_else(|| format!("Integrity error: updated topic {topic_id} could not be read back"))
+}
+
 fn handle_get_preference(conn: &Connection, key: &str) -> Result<Option<String>, String> {
     conn.query_row(
         "SELECT value FROM preferences WHERE key = ?1",
@@ -743,6 +1072,42 @@ fn handle_get_preference(conn: &Connection, key: &str) -> Result<Option<String>,
     )
     .optional()
     .map_err(|e| format!("Failed to read preference '{key}': {e}"))
+}
+
+fn handle_get_all_preferences(conn: &Connection) -> Result<BTreeMap<String, String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT key, value FROM preferences ORDER BY key ASC")
+        .map_err(|e| format!("Failed to prepare get_all_preferences query: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|e| format!("Failed to execute get_all_preferences query: {e}"))?;
+
+    let mut map = BTreeMap::new();
+    for row_res in rows {
+        let (k, v) = row_res.map_err(|e| format!("Failed to read preference row: {e}"))?;
+        map.insert(k, v);
+    }
+    Ok(map)
+}
+
+fn handle_set_preference(conn: &mut Connection, key: &str, value: &str) -> Result<(), String> {
+    if key.trim().is_empty() {
+        return Err("Preference key cannot be empty".to_string());
+    }
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| format!("Failed to begin set_preference transaction: {e}"))?;
+    tx.execute(
+        "INSERT INTO preferences (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )
+    .map_err(|e| format!("Failed to upsert preference '{key}': {e}"))?;
+    tx.commit()
+        .map_err(|e| format!("Failed to commit set_preference transaction: {e}"))?;
+    Ok(())
 }
 
 fn handle_create_topic(conn: &Connection, name: &str) -> Result<i64, String> {
@@ -777,13 +1142,218 @@ fn handle_create_topic_with_config(
     Ok(conn.last_insert_rowid())
 }
 
-fn handle_delete_topic(conn: &Connection, topic_id: i64) -> Result<(), String> {
+fn handle_delete_topic(conn: &mut Connection, topic_id: i64) -> Result<(), String> {
     if topic_id == 1 {
         return Err("Default topic (id=1) cannot be deleted".to_string());
     }
-    conn.execute("DELETE FROM topic WHERE id = ?1", params![topic_id])
+
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| format!("Failed to begin delete_topic transaction: {e}"))?;
+
+    let referenced_by_snapshot: Option<i64> = tx
+        .query_row(
+            "SELECT topic_id FROM timer_snapshot WHERE id = 1 AND topic_id = ?1",
+            params![topic_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| {
+            format!("Failed to check timer_snapshot reference for topic {topic_id}: {e}")
+        })?;
+
+    if referenced_by_snapshot.is_some() {
+        return Err(format!(
+            "Topic {topic_id} cannot be deleted because it is referenced by an active timer snapshot"
+        ));
+    }
+
+    let deleted = tx
+        .execute("DELETE FROM topic WHERE id = ?1", params![topic_id])
         .map_err(|e| format!("Failed to delete topic {topic_id}: {e}"))?;
+
+    if deleted == 0 {
+        return Err(format!("Topic {topic_id} does not exist"));
+    }
+
+    tx.commit()
+        .map_err(|e| format!("Failed to commit delete_topic transaction: {e}"))?;
     Ok(())
+}
+
+fn handle_get_stats_range(
+    conn: &Connection,
+    start_date: &str,
+    end_date: &str,
+    topic_id: Option<i64>,
+) -> Result<StatsRangeResult, String> {
+    let raw_rows: Vec<(String, i64, i64, i64, i64, i64)> = match topic_id {
+        Some(tid) => {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT date, focus_time_q1_ms, focus_time_q2_ms, focus_time_q3_ms, focus_time_q4_ms, break_time_ms
+                     FROM stat
+                     WHERE date >= ?1 AND date <= ?2 AND topic_id = ?3
+                     ORDER BY date ASC",
+                )
+                .map_err(|e| format!("Failed to prepare filtered stats query: {e}"))?;
+            let mapped = stmt
+                .query_map(params![start_date, end_date, tid], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                })
+                .map_err(|e| format!("Failed to execute filtered stats query: {e}"))?;
+            let mut out = Vec::new();
+            for r in mapped {
+                out.push(r.map_err(|e| format!("Failed to read stat row: {e}"))?);
+            }
+            out
+        }
+        None => {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT date, focus_time_q1_ms, focus_time_q2_ms, focus_time_q3_ms, focus_time_q4_ms, break_time_ms
+                     FROM stat
+                     WHERE date >= ?1 AND date <= ?2
+                     ORDER BY date ASC, topic_id ASC",
+                )
+                .map_err(|e| format!("Failed to prepare unfiltered stats query: {e}"))?;
+            let mapped = stmt
+                .query_map(params![start_date, end_date], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                })
+                .map_err(|e| format!("Failed to execute unfiltered stats query: {e}"))?;
+            let mut out = Vec::new();
+            for r in mapped {
+                out.push(r.map_err(|e| format!("Failed to read stat row: {e}"))?);
+            }
+            out
+        }
+    };
+
+    // Aggregate per date with strict checked_add across all buckets and topics.
+    let mut by_date: BTreeMap<String, (u64, u64, u64, u64, u64)> = BTreeMap::new();
+    for (date, q1_raw, q2_raw, q3_raw, q4_raw, brk_raw) in raw_rows {
+        let q1 = from_sqlite_u64(q1_raw, "stat.focus_time_q1_ms")?;
+        let q2 = from_sqlite_u64(q2_raw, "stat.focus_time_q2_ms")?;
+        let q3 = from_sqlite_u64(q3_raw, "stat.focus_time_q3_ms")?;
+        let q4 = from_sqlite_u64(q4_raw, "stat.focus_time_q4_ms")?;
+        let brk = from_sqlite_u64(brk_raw, "stat.break_time_ms")?;
+
+        let entry = by_date.entry(date.clone()).or_insert((0, 0, 0, 0, 0));
+        entry.0 = entry
+            .0
+            .checked_add(q1)
+            .ok_or_else(|| format!("Integrity error: daily q1 overflow on {date}"))?;
+        entry.1 = entry
+            .1
+            .checked_add(q2)
+            .ok_or_else(|| format!("Integrity error: daily q2 overflow on {date}"))?;
+        entry.2 = entry
+            .2
+            .checked_add(q3)
+            .ok_or_else(|| format!("Integrity error: daily q3 overflow on {date}"))?;
+        entry.3 = entry
+            .3
+            .checked_add(q4)
+            .ok_or_else(|| format!("Integrity error: daily q4 overflow on {date}"))?;
+        entry.4 = entry
+            .4
+            .checked_add(brk)
+            .ok_or_else(|| format!("Integrity error: daily break overflow on {date}"))?;
+    }
+
+    let mut daily = Vec::with_capacity(by_date.len());
+    let mut sum_q1: u64 = 0;
+    let mut sum_q2: u64 = 0;
+    let mut sum_q3: u64 = 0;
+    let mut sum_q4: u64 = 0;
+    let mut sum_focus: u64 = 0;
+    let mut sum_break: u64 = 0;
+    let mut active_days_usize: usize = 0;
+
+    for (date, (q1, q2, q3, q4, brk)) in by_date {
+        let day_focus = q1
+            .checked_add(q2)
+            .and_then(|v| v.checked_add(q3))
+            .and_then(|v| v.checked_add(q4))
+            .ok_or_else(|| format!("Integrity error: daily total_focus overflow on {date}"))?;
+        let day_activity = day_focus
+            .checked_add(brk)
+            .ok_or_else(|| format!("Integrity error: daily total_activity overflow on {date}"))?;
+
+        if day_activity > 0 {
+            active_days_usize = active_days_usize
+                .checked_add(1)
+                .ok_or_else(|| "Integrity error: active_days count overflow".to_string())?;
+        }
+
+        sum_q1 = sum_q1
+            .checked_add(q1)
+            .ok_or_else(|| "Integrity error: summary q1 overflow".to_string())?;
+        sum_q2 = sum_q2
+            .checked_add(q2)
+            .ok_or_else(|| "Integrity error: summary q2 overflow".to_string())?;
+        sum_q3 = sum_q3
+            .checked_add(q3)
+            .ok_or_else(|| "Integrity error: summary q3 overflow".to_string())?;
+        sum_q4 = sum_q4
+            .checked_add(q4)
+            .ok_or_else(|| "Integrity error: summary q4 overflow".to_string())?;
+        sum_focus = sum_focus
+            .checked_add(day_focus)
+            .ok_or_else(|| "Integrity error: summary total_focus overflow".to_string())?;
+        sum_break = sum_break
+            .checked_add(brk)
+            .ok_or_else(|| "Integrity error: summary break overflow".to_string())?;
+
+        daily.push(DailyStatAggregate {
+            date,
+            focus_time_q1_ms: q1,
+            focus_time_q2_ms: q2,
+            focus_time_q3_ms: q3,
+            focus_time_q4_ms: q4,
+            total_focus_time_ms: day_focus,
+            break_time_ms: brk,
+        });
+    }
+
+    // Also validate total_focus + total_break does not overflow u64.
+    let _ = sum_focus
+        .checked_add(sum_break)
+        .ok_or_else(|| "Integrity error: summary focus+break overflow".to_string())?;
+
+    let active_days = u32::try_from(active_days_usize)
+        .map_err(|_| "Integrity error: active_days exceeds u32::MAX".to_string())?;
+
+    Ok(StatsRangeResult {
+        summary: StatsSummary {
+            start_date: start_date.to_string(),
+            end_date: end_date.to_string(),
+            topic_id,
+            focus_time_q1_ms: sum_q1,
+            focus_time_q2_ms: sum_q2,
+            focus_time_q3_ms: sum_q3,
+            focus_time_q4_ms: sum_q4,
+            total_focus_time_ms: sum_focus,
+            break_time_ms: sum_break,
+            active_days,
+        },
+        daily,
+    })
 }
 
 fn handle_get_stat(

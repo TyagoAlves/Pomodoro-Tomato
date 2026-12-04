@@ -19,11 +19,17 @@ pub mod persistence;
 pub mod state;
 pub mod types;
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex};
+use tokio::task::JoinHandle;
 
+use crate::db::repository::{
+    DomainWriteError, SqliteDomainRepository, TopicRecord, TopicUpsertInput,
+};
 use persistence::EnginePersistence;
 use state::{
     PersistenceIntent, PomodoroStateMachine, TransitionOutput, DEFAULT_RETRY_BASE_BACKOFF,
@@ -31,6 +37,34 @@ use state::{
 use types::{RecoveryOutcome, TimerSnapshot, TopicTimerConfig};
 
 pub const TIMER_STATE_EVENT: &str = "timer:state";
+
+pub type TopicMutationFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Abstraction for coordinated topic persistence executed exclusively from inside the
+/// single Pomodoro actor loop (S3.3 4.1 & 4.2). Implemented by `SqliteDomainRepository`.
+pub trait TopicMutationStore: Send + Sync {
+    fn update_topic_record(
+        &self,
+        topic_id: i64,
+        input: TopicUpsertInput,
+    ) -> TopicMutationFuture<'_, Result<TopicRecord, DomainWriteError>>;
+
+    fn delete_topic_record(&self, topic_id: i64) -> TopicMutationFuture<'_, Result<(), String>>;
+}
+
+impl TopicMutationStore for SqliteDomainRepository {
+    fn update_topic_record(
+        &self,
+        topic_id: i64,
+        input: TopicUpsertInput,
+    ) -> TopicMutationFuture<'_, Result<TopicRecord, DomainWriteError>> {
+        Box::pin(async move { self.update_topic(topic_id, input).await })
+    }
+
+    fn delete_topic_record(&self, topic_id: i64) -> TopicMutationFuture<'_, Result<(), String>> {
+        Box::pin(async move { self.delete_topic(topic_id).await })
+    }
+}
 
 enum EngineCommand {
     GetState {
@@ -55,6 +89,61 @@ enum EngineCommand {
         topic: TopicTimerConfig,
         reply: oneshot::Sender<Result<TimerSnapshot, String>>,
     },
+    UpdateTopic {
+        topic_id: i64,
+        input: TopicUpsertInput,
+        store: Arc<dyn TopicMutationStore>,
+        reply: oneshot::Sender<Result<TopicRecord, String>>,
+    },
+    DeleteTopicIfInactive {
+        topic_id: i64,
+        store: Arc<dyn TopicMutationStore>,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
+    Shutdown {
+        reply: oneshot::Sender<()>,
+    },
+}
+
+/// Reconciles in-memory topic config with SQLite when a prior `update_topic` failed with an
+/// ambiguous result (timeout, dropped reply, or unexpected worker termination).
+async fn reconcile_pending_topic<F>(
+    machine: &mut PomodoroStateMachine,
+    persistence: &Arc<dyn EnginePersistence>,
+    pending_reconcile_topic: &mut Option<i64>,
+    affected_topic_id: Option<i64>,
+    on_snapshot: &F,
+) -> Result<(), String>
+where
+    F: Fn(&TimerSnapshot),
+{
+    let Some(tid) = *pending_reconcile_topic else {
+        return Ok(());
+    };
+
+    let conflicts = match affected_topic_id {
+        Some(target) => target == tid || machine.topic_id() == tid,
+        None => machine.topic_id() == tid,
+    };
+    if !conflicts {
+        return Ok(());
+    }
+
+    match persistence.load_topic_config(tid).await {
+        Ok(Some(persisted_cfg)) => {
+            *pending_reconcile_topic = None;
+            if let Some(snap) = machine.apply_updated_topic_config(persisted_cfg, Instant::now()) {
+                on_snapshot(&snap);
+            }
+            Ok(())
+        }
+        Ok(None) => Err(format!(
+            "Reconciliation failed: topic {tid} no longer exists in SQLite after ambiguous update"
+        )),
+        Err(err) => Err(format!(
+            "Cannot proceed: topic {tid} requires reconciliation after ambiguous update ({err})"
+        )),
+    }
 }
 
 /// Awaits async persistence without blocking Tokio worker threads, confirming committed
@@ -108,6 +197,7 @@ where
 #[derive(Clone)]
 pub struct PomodoroEngineHandle {
     tx: mpsc::Sender<EngineCommand>,
+    actor_join: Arc<TokioMutex<Option<JoinHandle<()>>>>,
 }
 
 impl PomodoroEngineHandle {
@@ -173,7 +263,8 @@ impl PomodoroEngineHandle {
             machine.apply_recovery_with_topic(load_result, recovered_topic);
         commit_intent(&mut machine, &persistence, recovery_intent).await;
 
-        tokio::spawn(async move {
+        let join_handle = tokio::spawn(async move {
+            let mut pending_reconcile_topic: Option<i64> = None;
             loop {
                 let retry_deadline = machine.next_retry_at().map(tokio::time::Instant::from_std);
 
@@ -194,40 +285,197 @@ impl PomodoroEngineHandle {
                                 let _ = reply.send(snap);
                             }
                             EngineCommand::Toggle { reply } => {
+                                if let Err(err) = reconcile_pending_topic(
+                                    &mut machine,
+                                    &persistence,
+                                    &mut pending_reconcile_topic,
+                                    None,
+                                    &on_snapshot,
+                                )
+                                .await
+                                {
+                                    let _ = reply.send(Err(err));
+                                    continue;
+                                }
                                 let res = machine.toggle(now);
                                 let _ = reply.send(
                                     finish_transition(&mut machine, &persistence, res, &on_snapshot).await
                                 );
                             }
                             EngineCommand::Reset { reply } => {
+                                if let Err(err) = reconcile_pending_topic(
+                                    &mut machine,
+                                    &persistence,
+                                    &mut pending_reconcile_topic,
+                                    None,
+                                    &on_snapshot,
+                                )
+                                .await
+                                {
+                                    let _ = reply.send(Err(err));
+                                    continue;
+                                }
                                 let res = machine.reset(now);
                                 let _ = reply.send(
                                     finish_transition(&mut machine, &persistence, res, &on_snapshot).await
                                 );
                             }
                             EngineCommand::UndoReset { reply } => {
+                                if let Err(err) = reconcile_pending_topic(
+                                    &mut machine,
+                                    &persistence,
+                                    &mut pending_reconcile_topic,
+                                    None,
+                                    &on_snapshot,
+                                )
+                                .await
+                                {
+                                    let _ = reply.send(Err(err));
+                                    continue;
+                                }
                                 let res = machine.undo_reset(now);
                                 let _ = reply.send(
                                     finish_transition(&mut machine, &persistence, res, &on_snapshot).await
                                 );
                             }
                             EngineCommand::Skip { reply } => {
+                                if let Err(err) = reconcile_pending_topic(
+                                    &mut machine,
+                                    &persistence,
+                                    &mut pending_reconcile_topic,
+                                    None,
+                                    &on_snapshot,
+                                )
+                                .await
+                                {
+                                    let _ = reply.send(Err(err));
+                                    continue;
+                                }
                                 let res = machine.skip(now);
                                 let _ = reply.send(
                                     finish_transition(&mut machine, &persistence, res, &on_snapshot).await
                                 );
                             }
                             EngineCommand::StopAlarm { reply } => {
+                                if let Err(err) = reconcile_pending_topic(
+                                    &mut machine,
+                                    &persistence,
+                                    &mut pending_reconcile_topic,
+                                    None,
+                                    &on_snapshot,
+                                )
+                                .await
+                                {
+                                    let _ = reply.send(Err(err));
+                                    continue;
+                                }
                                 let res = machine.stop_alarm(now);
                                 let _ = reply.send(
                                     finish_transition(&mut machine, &persistence, res, &on_snapshot).await
                                 );
                             }
                             EngineCommand::SetTopic { topic, reply } => {
+                                if let Err(err) = reconcile_pending_topic(
+                                    &mut machine,
+                                    &persistence,
+                                    &mut pending_reconcile_topic,
+                                    Some(topic.id),
+                                    &on_snapshot,
+                                )
+                                .await
+                                {
+                                    let _ = reply.send(Err(err));
+                                    continue;
+                                }
                                 let res = machine.set_topic(topic, now);
                                 let _ = reply.send(
                                     finish_transition(&mut machine, &persistence, res, &on_snapshot).await
                                 );
+                            }
+                            EngineCommand::UpdateTopic {
+                                topic_id,
+                                input,
+                                store,
+                                reply,
+                            } => {
+                                if let Err(err) = reconcile_pending_topic(
+                                    &mut machine,
+                                    &persistence,
+                                    &mut pending_reconcile_topic,
+                                    Some(topic_id),
+                                    &on_snapshot,
+                                )
+                                .await
+                                {
+                                    let _ = reply.send(Err(err));
+                                    continue;
+                                }
+                                match store.update_topic_record(topic_id, input).await {
+                                    Ok(record) => {
+                                        if let Some(snap) = machine.apply_updated_topic_config(
+                                            record.to_timer_config(),
+                                            Instant::now(),
+                                        ) {
+                                            on_snapshot(&snap);
+                                        }
+                                        let _ = reply.send(Ok(record));
+                                    }
+                                    Err(DomainWriteError::Deterministic(err)) => {
+                                        let _ = reply.send(Err(err));
+                                    }
+                                    Err(DomainWriteError::Ambiguous(err)) => {
+                                        // Ambiguous result (timeout / dropped reply / worker crash):
+                                        // mark reconciliation required and attempt immediate reconciliation
+                                        // so the actor never continues with a stale config.
+                                        pending_reconcile_topic = Some(topic_id);
+                                        let _ = reconcile_pending_topic(
+                                            &mut machine,
+                                            &persistence,
+                                            &mut pending_reconcile_topic,
+                                            Some(topic_id),
+                                            &on_snapshot,
+                                        )
+                                        .await;
+                                        // Never present an ambiguous persistence failure as success.
+                                        let _ = reply.send(Err(err));
+                                    }
+                                }
+                            }
+                            EngineCommand::DeleteTopicIfInactive {
+                                topic_id,
+                                store,
+                                reply,
+                            } => {
+                                if topic_id == 1 {
+                                    let _ = reply.send(Err(
+                                        "Default topic (id=1) cannot be deleted".to_string(),
+                                    ));
+                                    continue;
+                                }
+                                if let Err(err) = reconcile_pending_topic(
+                                    &mut machine,
+                                    &persistence,
+                                    &mut pending_reconcile_topic,
+                                    Some(topic_id),
+                                    &on_snapshot,
+                                )
+                                .await
+                                {
+                                    let _ = reply.send(Err(err));
+                                    continue;
+                                }
+                                if machine.topic_id() == topic_id {
+                                    let _ = reply.send(Err(format!(
+                                        "Topic {topic_id} cannot be deleted while it is currently selected in the timer"
+                                    )));
+                                    continue;
+                                }
+                                let res = store.delete_topic_record(topic_id).await;
+                                let _ = reply.send(res);
+                            }
+                            EngineCommand::Shutdown { reply } => {
+                                let _ = reply.send(());
+                                break;
                             }
                         }
                     }
@@ -253,7 +501,13 @@ impl PomodoroEngineHandle {
             }
         });
 
-        (Self { tx }, recovery_outcome)
+        (
+            Self {
+                tx,
+                actor_join: Arc::new(TokioMutex::new(Some(join_handle))),
+            },
+            recovery_outcome,
+        )
     }
 
     pub async fn get_state(&self) -> Result<TimerSnapshot, String> {
@@ -324,6 +578,67 @@ impl PomodoroEngineHandle {
             .map_err(|_| "Pomodoro engine actor is stopped".to_string())?;
         rx.await
             .map_err(|_| "Pomodoro engine actor dropped reply".to_string())?
+    }
+
+    /// Coordinated topic update serialized exclusively through the Pomodoro actor (S3.3 4.1).
+    pub async fn update_topic_coordinated(
+        &self,
+        topic_id: i64,
+        input: TopicUpsertInput,
+        store: Arc<dyn TopicMutationStore>,
+    ) -> Result<TopicRecord, String> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(EngineCommand::UpdateTopic {
+                topic_id,
+                input,
+                store,
+                reply,
+            })
+            .await
+            .map_err(|_| "Pomodoro engine actor is stopped".to_string())?;
+        rx.await
+            .map_err(|_| "Pomodoro engine actor dropped reply".to_string())?
+    }
+
+    /// Coordinated topic deletion serialized exclusively through the Pomodoro actor (S3.3 4.2).
+    pub async fn delete_topic_coordinated(
+        &self,
+        topic_id: i64,
+        store: Arc<dyn TopicMutationStore>,
+    ) -> Result<(), String> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(EngineCommand::DeleteTopicIfInactive {
+                topic_id,
+                store,
+                reply,
+            })
+            .await
+            .map_err(|_| "Pomodoro engine actor is stopped".to_string())?;
+        rx.await
+            .map_err(|_| "Pomodoro engine actor dropped reply".to_string())?
+    }
+
+    /// Requests actor termination and awaits confirmation that the Tokio actor task has exited.
+    pub async fn shutdown_and_join(&self) {
+        let (reply, rx) = oneshot::channel();
+        let _ = self.tx.send(EngineCommand::Shutdown { reply }).await;
+        let _ = rx.await;
+
+        let handle_opt = self.actor_join.lock().await.take();
+        if let Some(handle) = handle_opt {
+            let _ = handle.await;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn is_actor_finished(&self) -> bool {
+        let guard = self.actor_join.lock().await;
+        match guard.as_ref() {
+            None => true,
+            Some(h) => h.is_finished(),
+        }
     }
 }
 
