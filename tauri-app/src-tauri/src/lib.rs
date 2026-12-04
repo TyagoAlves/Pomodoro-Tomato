@@ -15,6 +15,7 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 
+pub mod db;
 pub mod engine;
 pub mod windows;
 

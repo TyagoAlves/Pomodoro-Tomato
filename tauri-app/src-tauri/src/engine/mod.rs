@@ -141,11 +141,36 @@ impl PomodoroEngineHandle {
         F: Fn(&TimerSnapshot) + Send + Sync + 'static,
     {
         let (tx, mut rx) = mpsc::channel::<EngineCommand>(64);
+        let initial_topic_id = initial_topic.id;
         let mut machine =
             PomodoroStateMachine::with_retry_backoff(initial_topic, retry_base_backoff);
 
-        let load_result = persistence.load_snapshot().await;
-        let (recovery_outcome, recovery_intent) = machine.apply_recovery(load_result);
+        let mut load_result = persistence.load_snapshot().await;
+        let mut recovered_topic: Option<TopicTimerConfig> = None;
+        if let Ok(Some(ref saved)) = load_result {
+            if saved.topic_id != initial_topic_id {
+                match persistence.load_topic_config(saved.topic_id).await {
+                    Ok(Some(topic_cfg)) => {
+                        recovered_topic = Some(topic_cfg);
+                    }
+                    Ok(None) => {
+                        load_result = Err(format!(
+                            "Integrity error: recovered snapshot references missing topic_id {}",
+                            saved.topic_id
+                        ));
+                    }
+                    Err(err) => {
+                        load_result = Err(format!(
+                            "Failed to load topic config for recovered snapshot (topic_id={}): {err}",
+                            saved.topic_id
+                        ));
+                    }
+                }
+            }
+        }
+
+        let (recovery_outcome, recovery_intent) =
+            machine.apply_recovery_with_topic(load_result, recovered_topic);
         commit_intent(&mut machine, &persistence, recovery_intent).await;
 
         tokio::spawn(async move {

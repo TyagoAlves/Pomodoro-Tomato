@@ -15,12 +15,26 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use chrono::{Local, Utc};
 
 use super::types::{
     ElapsedFlush, PersistedTimerSnapshot, RecoveryOutcome, TimerMode, TimerSnapshot, TimerStatus,
     TopicTimerConfig,
 };
+
+static BOOT_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn generate_boot_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = BOOT_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("b{nanos:x}-{seq}")
+}
 
 pub const CHECKPOINT_INTERVAL_MS: u64 = 60_000;
 pub const DEFAULT_RETRY_BASE_BACKOFF: Duration = Duration::from_secs(1);
@@ -58,6 +72,8 @@ struct UndoSnapshot {
 /// async persistence without blocking executor threads, retry with exponential backoff,
 /// and block mutations fail-closed when startup recovery fails.
 pub struct PomodoroStateMachine {
+    boot_id: String,
+    flush_seq: u64,
     topic: TopicTimerConfig,
     mode: TimerMode,
     status: TimerStatus,
@@ -89,6 +105,8 @@ impl PomodoroStateMachine {
         let total_ms = topic.duration_for(TimerMode::Focus);
         let total_focus_count = topic.safe_session_length();
         Self {
+            boot_id: generate_boot_id(),
+            flush_seq: 0,
             topic,
             mode: TimerMode::Focus,
             status: TimerStatus::Idle,
@@ -129,6 +147,17 @@ impl PomodoroStateMachine {
         &mut self,
         load_result: Result<Option<PersistedTimerSnapshot>, String>,
     ) -> (RecoveryOutcome, Option<PersistenceIntent>) {
+        self.apply_recovery_with_topic(load_result, None)
+    }
+
+    /// Applies startup recovery together with the resolved `TopicTimerConfig` for custom topics (B3).
+    /// If the snapshot references a `topic_id` that does not match `self.topic.id` and no matching
+    /// `recovered_topic` was provided, fails closed instead of silently discarding the snapshot.
+    pub fn apply_recovery_with_topic(
+        &mut self,
+        load_result: Result<Option<PersistedTimerSnapshot>, String>,
+        recovered_topic: Option<TopicTimerConfig>,
+    ) -> (RecoveryOutcome, Option<PersistenceIntent>) {
         match load_result {
             Err(err) => {
                 self.recovery_failed = Some(err.clone());
@@ -138,7 +167,20 @@ impl PomodoroStateMachine {
             Ok(None) => (RecoveryOutcome::CleanStart, None),
             Ok(Some(saved)) => {
                 if saved.topic_id != self.topic.id {
-                    return (RecoveryOutcome::CleanStart, None);
+                    match recovered_topic {
+                        Some(topic_cfg) if topic_cfg.id == saved.topic_id => {
+                            self.topic = topic_cfg;
+                        }
+                        _ => {
+                            let err = format!(
+                                "Integrity error: recovered snapshot references topic_id {} which does not match loaded topic {}",
+                                saved.topic_id, self.topic.id
+                            );
+                            self.recovery_failed = Some(err.clone());
+                            self.last_persistence_error = Some(err.clone());
+                            return (RecoveryOutcome::Failed(err), None);
+                        }
+                    }
                 }
 
                 self.mode = saved.mode;
@@ -318,7 +360,8 @@ impl PomodoroStateMachine {
         }
     }
 
-    /// Captures elapsed activity since the last capture into `pending_flushes`.
+    /// Captures elapsed activity since the last capture into `pending_flushes` with a stable
+    /// `flush_id`, frozen `ended_at_utc` + `utc_offset_seconds`, and pre-calculated `slices`.
     /// Deltas remain in `pending_flushes` until `confirm_persistence_ok` confirms durable write.
     fn queue_elapsed_delta(&mut self, current_remaining_ms: u64) {
         let delta = self
@@ -326,11 +369,24 @@ impl PomodoroStateMachine {
             .saturating_sub(current_remaining_ms);
         self.last_captured_remaining_ms = current_remaining_ms;
         if delta > 0 {
-            self.pending_flushes.push(ElapsedFlush {
-                topic_id: self.topic.id,
-                mode: self.mode,
-                elapsed_ms: delta,
-            });
+            self.flush_seq = self
+                .flush_seq
+                .checked_add(1)
+                .expect("Pomodoro flush sequence overflowed u64::MAX");
+            let flush_id = format!("{}-{}", self.boot_id, self.flush_seq);
+            // B4: Capture UTC timestamp and local offset from a single Local::now() instant.
+            let now_local = Local::now();
+            let utc_offset_seconds = now_local.offset().local_minus_utc();
+            let ended_at_utc = now_local.with_timezone(&Utc);
+            self.pending_flushes.push(ElapsedFlush::new(
+                flush_id,
+                self.boot_id.clone(),
+                self.topic.id,
+                self.mode,
+                delta,
+                ended_at_utc,
+                utc_offset_seconds,
+            ));
         }
     }
 

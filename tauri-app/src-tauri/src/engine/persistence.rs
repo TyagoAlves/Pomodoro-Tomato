@@ -19,7 +19,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use super::types::{ElapsedFlush, PersistedTimerSnapshot};
+use super::types::{ElapsedFlush, PersistedTimerSnapshot, TopicTimerConfig};
 
 pub type PersistenceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 
@@ -36,6 +36,9 @@ pub trait EnginePersistence: Send + Sync {
 
     /// Loads the last persisted operational snapshot for restart recovery.
     fn load_snapshot(&self) -> PersistenceFuture<'_, Option<PersistedTimerSnapshot>>;
+
+    /// Loads the persisted configuration of a topic referenced during snapshot recovery (B3).
+    fn load_topic_config(&self, topic_id: i64) -> PersistenceFuture<'_, Option<TopicTimerConfig>>;
 }
 
 /// Zero-cost persistence adapter for S3.1 runtime before SQLite is introduced.
@@ -54,6 +57,10 @@ impl EnginePersistence for NoopPersistence {
     fn load_snapshot(&self) -> PersistenceFuture<'_, Option<PersistedTimerSnapshot>> {
         Box::pin(async { Ok(None) })
     }
+
+    fn load_topic_config(&self, _topic_id: i64) -> PersistenceFuture<'_, Option<TopicTimerConfig>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// Deterministic in-memory persistence adapter used for S3.1 unit, failure, and recovery tests.
@@ -66,6 +73,7 @@ pub struct InMemoryPersistence {
 struct InMemoryState {
     flushes: Vec<ElapsedFlush>,
     snapshot: Option<PersistedTimerSnapshot>,
+    topics: Vec<TopicTimerConfig>,
     commit_attempts: u32,
     failed_commits: u32,
     fail_next_commit: Option<String>,
@@ -74,7 +82,18 @@ struct InMemoryState {
 
 impl InMemoryPersistence {
     pub fn new() -> Self {
-        Self::default()
+        let store = Self::default();
+        if let Ok(mut guard) = store.inner.lock() {
+            guard.topics.push(TopicTimerConfig::default());
+        }
+        store
+    }
+
+    pub fn register_topic(&self, topic: TopicTimerConfig) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.topics.retain(|t| t.id != topic.id);
+            guard.topics.push(topic);
+        }
     }
 
     pub fn with_snapshot(snapshot: PersistedTimerSnapshot) -> Self {
@@ -160,6 +179,20 @@ impl EnginePersistence for InMemoryPersistence {
                 return Err(err.clone());
             }
             Ok(guard.snapshot.clone())
+        })();
+        Box::pin(async move { result })
+    }
+
+    fn load_topic_config(&self, topic_id: i64) -> PersistenceFuture<'_, Option<TopicTimerConfig>> {
+        let result = (|| {
+            let guard = self
+                .inner
+                .lock()
+                .map_err(|_| "InMemoryPersistence mutex poisoned".to_string())?;
+            if let Some(ref err) = guard.fail_load {
+                return Err(err.clone());
+            }
+            Ok(guard.topics.iter().find(|t| t.id == topic_id).cloned())
         })();
         Box::pin(async move { result })
     }
