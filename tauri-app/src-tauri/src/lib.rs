@@ -15,10 +15,16 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 
+pub mod engine;
 pub mod windows;
 
+use std::sync::Arc;
+
+use engine::persistence::NoopPersistence;
+use engine::types::{RecoveryOutcome, TimerSnapshot, TopicTimerConfig};
+use engine::{PomodoroEngineHandle, TIMER_STATE_EVENT};
 use serde::Serialize;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use windows::{window_blueprints, WindowBlueprint};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -37,7 +43,7 @@ pub fn build_app_metadata() -> AppMetadata {
         version: env!("CARGO_PKG_VERSION"),
         license: "GPL-3.0-or-later",
         original_author: "Nishant Mishra",
-        migration_phase: "S1",
+        migration_phase: "S3.1",
     }
 }
 
@@ -58,13 +64,88 @@ fn get_open_windows(app: tauri::AppHandle) -> Vec<String> {
     labels
 }
 
+#[tauri::command]
+async fn get_timer_state(
+    engine: tauri::State<'_, PomodoroEngineHandle>,
+) -> Result<TimerSnapshot, String> {
+    engine.get_state().await
+}
+
+#[tauri::command]
+async fn toggle_timer(
+    engine: tauri::State<'_, PomodoroEngineHandle>,
+) -> Result<TimerSnapshot, String> {
+    engine.toggle().await
+}
+
+#[tauri::command]
+async fn reset_timer(
+    engine: tauri::State<'_, PomodoroEngineHandle>,
+) -> Result<TimerSnapshot, String> {
+    engine.reset().await
+}
+
+#[tauri::command]
+async fn undo_reset(
+    engine: tauri::State<'_, PomodoroEngineHandle>,
+) -> Result<TimerSnapshot, String> {
+    engine.undo_reset().await
+}
+
+#[tauri::command]
+async fn skip_timer(
+    engine: tauri::State<'_, PomodoroEngineHandle>,
+) -> Result<TimerSnapshot, String> {
+    engine.skip().await
+}
+
+#[tauri::command]
+async fn stop_alarm(
+    engine: tauri::State<'_, PomodoroEngineHandle>,
+) -> Result<TimerSnapshot, String> {
+    engine.stop_alarm().await
+}
+
+#[tauri::command]
+async fn set_active_topic(
+    topic: TopicTimerConfig,
+    engine: tauri::State<'_, PomodoroEngineHandle>,
+) -> Result<TimerSnapshot, String> {
+    engine.set_topic(topic).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            let app_handle = app.handle().clone();
+            let (engine_handle, recovery_outcome) = tauri::async_runtime::block_on(async move {
+                PomodoroEngineHandle::spawn(
+                    TopicTimerConfig::default(),
+                    Arc::new(NoopPersistence),
+                    move |snapshot| {
+                        let _ = app_handle.emit(TIMER_STATE_EVENT, snapshot);
+                    },
+                )
+                .await
+            });
+            if let RecoveryOutcome::Failed(err) = recovery_outcome {
+                eprintln!("[tomato-engine] startup recovery failed: {err}");
+            }
+            app.manage(engine_handle);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_app_metadata,
             get_window_blueprints,
-            get_open_windows
+            get_open_windows,
+            get_timer_state,
+            toggle_timer,
+            reset_timer,
+            undo_reset,
+            skip_timer,
+            stop_alarm,
+            set_active_topic
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tomato Tauri application");
@@ -80,6 +161,6 @@ mod tests {
         assert_eq!(meta.name, "Tomato");
         assert_eq!(meta.license, "GPL-3.0-or-later");
         assert_eq!(meta.original_author, "Nishant Mishra");
-        assert_eq!(meta.migration_phase, "S1");
+        assert_eq!(meta.migration_phase, "S3.1");
     }
 }
