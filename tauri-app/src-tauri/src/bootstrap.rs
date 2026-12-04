@@ -18,10 +18,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::audio::{AudioNotifier, RodioAudioEngine};
 use crate::db::{
     SqliteDomainRepository, SqliteEnginePersistence, SqliteTarget, DEFAULT_DB_OP_TIMEOUT,
 };
 use crate::engine::persistence::EnginePersistence;
+use crate::engine::state::DEFAULT_RETRY_BASE_BACKOFF;
 use crate::engine::types::{RecoveryOutcome, TimerSnapshot};
 use crate::engine::PomodoroEngineHandle;
 
@@ -31,6 +33,7 @@ pub struct RuntimeBundle {
     pub engine: PomodoroEngineHandle,
     pub repository: SqliteDomainRepository,
     pub persistence: SqliteEnginePersistence,
+    pub audio: RodioAudioEngine,
     pub recovery: RecoveryOutcome,
 }
 
@@ -80,6 +83,9 @@ where
     };
 
     let repository = persistence.repository();
+    let audio = RodioAudioEngine::spawn();
+    let audio_arc: Arc<dyn AudioNotifier> = Arc::new(audio.clone());
+    let repo_for_engine = repository.clone();
     let persistence_arc: Arc<dyn EnginePersistence> = Arc::new(persistence.clone());
 
     let mut init_task = tokio::spawn(async move {
@@ -94,16 +100,24 @@ where
                 "Integrity error: Default topic (id=1) is missing from SQLite database".to_string()
             })?;
 
-        let (engine, recovery) =
-            PomodoroEngineHandle::spawn(default_topic, persistence_arc, on_snapshot).await;
+        let (engine, recovery) = PomodoroEngineHandle::spawn_with_audio(
+            default_topic,
+            persistence_arc,
+            DEFAULT_RETRY_BASE_BACKOFF,
+            audio_arc,
+            Some(repo_for_engine),
+            on_snapshot,
+        )
+        .await;
         Ok::<(PomodoroEngineHandle, RecoveryOutcome), String>((engine, recovery))
     });
 
     match tokio::time::timeout(ready_timeout, &mut init_task).await {
         Ok(Ok(Ok((engine, recovery)))) => match recovery {
             RecoveryOutcome::Failed(reason) => {
-                // Exigência 2: await confirmed shutdown of BOTH actor task and SQLite worker thread.
+                // Await confirmed shutdown of actor task, audio worker, AND SQLite worker.
                 engine.shutdown_and_join().await;
+                audio.shutdown_and_join().await;
                 drop(repository);
                 persistence.shutdown_and_join().await;
                 BootstrapReadiness::Failed(format!(
@@ -115,16 +129,19 @@ where
                     engine,
                     repository,
                     persistence,
+                    audio,
                     recovery,
                 })
             }
         },
         Ok(Ok(Err(err))) => {
+            audio.shutdown_and_join().await;
             drop(repository);
             persistence.shutdown_and_join().await;
             BootstrapReadiness::Failed(err)
         }
         Ok(Err(join_err)) => {
+            audio.shutdown_and_join().await;
             drop(repository);
             persistence.shutdown_and_join().await;
             BootstrapReadiness::Failed(format!(
@@ -132,12 +149,11 @@ where
             ))
         }
         Err(_elapsed) => {
-            // Abort init task and await its actual termination; if it happened to complete
-            // right at the deadline and spawn an actor, shut down and join that actor too.
             init_task.abort();
             if let Ok(Ok((engine, _))) = init_task.await {
                 engine.shutdown_and_join().await;
             }
+            audio.shutdown_and_join().await;
             drop(repository);
             persistence.shutdown_and_join().await;
             BootstrapReadiness::Timeout

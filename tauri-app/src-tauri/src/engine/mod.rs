@@ -27,6 +27,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex};
 use tokio::task::JoinHandle;
 
+use crate::audio::{AlarmAudioSettings, AudioNotifier, NoopAudioNotifier};
 use crate::db::repository::{
     DomainWriteError, SqliteDomainRepository, TopicRecord, TopicUpsertInput,
 };
@@ -100,9 +101,36 @@ enum EngineCommand {
         store: Arc<dyn TopicMutationStore>,
         reply: oneshot::Sender<Result<(), String>>,
     },
+    PreviewAlarm {
+        settings: AlarmAudioSettings,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
     Shutdown {
         reply: oneshot::Sender<()>,
     },
+}
+
+/// Synchronizes native audio playback whenever the authoritative engine enters or exits
+/// `AlarmRinging`, reading persisted alarm preferences without writing defaults to SQLite.
+async fn sync_alarm_audio(
+    was_ringing: &mut bool,
+    is_ringing: bool,
+    audio: &Arc<dyn AudioNotifier>,
+    prefs_repo: &Option<SqliteDomainRepository>,
+) {
+    if !*was_ringing && is_ringing {
+        let settings = match prefs_repo {
+            Some(repo) => match repo.get_all_preferences().await {
+                Ok(map) => AlarmAudioSettings::from_preferences(&map),
+                Err(_) => AlarmAudioSettings::default(),
+            },
+            None => AlarmAudioSettings::default(),
+        };
+        audio.play_session_alarm(settings);
+    } else if *was_ringing && !is_ringing {
+        audio.stop_session_alarm();
+    }
+    *was_ringing = is_ringing;
 }
 
 /// Reconciles in-memory topic config with SQLite when a prior `update_topic` failed with an
@@ -230,6 +258,30 @@ impl PomodoroEngineHandle {
     where
         F: Fn(&TimerSnapshot) + Send + Sync + 'static,
     {
+        Self::spawn_with_audio(
+            initial_topic,
+            persistence,
+            retry_base_backoff,
+            Arc::new(NoopAudioNotifier),
+            None,
+            on_snapshot,
+        )
+        .await
+    }
+
+    /// Spawns the single authoritative Tokio actor wired with an `AudioNotifier` and optional
+    /// preferences repository for reading alarm settings on `AlarmRinging`.
+    pub async fn spawn_with_audio<F>(
+        initial_topic: TopicTimerConfig,
+        persistence: Arc<dyn EnginePersistence>,
+        retry_base_backoff: Duration,
+        audio: Arc<dyn AudioNotifier>,
+        prefs_repo: Option<SqliteDomainRepository>,
+        on_snapshot: F,
+    ) -> (Self, RecoveryOutcome)
+    where
+        F: Fn(&TimerSnapshot) + Send + Sync + 'static,
+    {
         let (tx, mut rx) = mpsc::channel::<EngineCommand>(64);
         let initial_topic_id = initial_topic.id;
         let mut machine =
@@ -265,12 +317,14 @@ impl PomodoroEngineHandle {
 
         let join_handle = tokio::spawn(async move {
             let mut pending_reconcile_topic: Option<i64> = None;
+            let mut was_alarm_ringing = false;
             loop {
                 let retry_deadline = machine.next_retry_at().map(tokio::time::Instant::from_std);
 
                 tokio::select! {
                     maybe_cmd = rx.recv() => {
                         let Some(cmd) = maybe_cmd else {
+                            audio.stop_session_alarm();
                             break;
                         };
                         let now = Instant::now();
@@ -282,6 +336,7 @@ impl PomodoroEngineHandle {
                                     snap = machine.snapshot(Instant::now());
                                     on_snapshot(&snap);
                                 }
+                                sync_alarm_audio(&mut was_alarm_ringing, snap.alarm_ringing, &audio, &prefs_repo).await;
                                 let _ = reply.send(snap);
                             }
                             EngineCommand::Toggle { reply } => {
@@ -298,9 +353,11 @@ impl PomodoroEngineHandle {
                                     continue;
                                 }
                                 let res = machine.toggle(now);
-                                let _ = reply.send(
-                                    finish_transition(&mut machine, &persistence, res, &on_snapshot).await
-                                );
+                                let out = finish_transition(&mut machine, &persistence, res, &on_snapshot).await;
+                                if let Ok(ref snap) = out {
+                                    sync_alarm_audio(&mut was_alarm_ringing, snap.alarm_ringing, &audio, &prefs_repo).await;
+                                }
+                                let _ = reply.send(out);
                             }
                             EngineCommand::Reset { reply } => {
                                 if let Err(err) = reconcile_pending_topic(
@@ -316,9 +373,11 @@ impl PomodoroEngineHandle {
                                     continue;
                                 }
                                 let res = machine.reset(now);
-                                let _ = reply.send(
-                                    finish_transition(&mut machine, &persistence, res, &on_snapshot).await
-                                );
+                                let out = finish_transition(&mut machine, &persistence, res, &on_snapshot).await;
+                                if let Ok(ref snap) = out {
+                                    sync_alarm_audio(&mut was_alarm_ringing, snap.alarm_ringing, &audio, &prefs_repo).await;
+                                }
+                                let _ = reply.send(out);
                             }
                             EngineCommand::UndoReset { reply } => {
                                 if let Err(err) = reconcile_pending_topic(
@@ -334,9 +393,11 @@ impl PomodoroEngineHandle {
                                     continue;
                                 }
                                 let res = machine.undo_reset(now);
-                                let _ = reply.send(
-                                    finish_transition(&mut machine, &persistence, res, &on_snapshot).await
-                                );
+                                let out = finish_transition(&mut machine, &persistence, res, &on_snapshot).await;
+                                if let Ok(ref snap) = out {
+                                    sync_alarm_audio(&mut was_alarm_ringing, snap.alarm_ringing, &audio, &prefs_repo).await;
+                                }
+                                let _ = reply.send(out);
                             }
                             EngineCommand::Skip { reply } => {
                                 if let Err(err) = reconcile_pending_topic(
@@ -352,9 +413,11 @@ impl PomodoroEngineHandle {
                                     continue;
                                 }
                                 let res = machine.skip(now);
-                                let _ = reply.send(
-                                    finish_transition(&mut machine, &persistence, res, &on_snapshot).await
-                                );
+                                let out = finish_transition(&mut machine, &persistence, res, &on_snapshot).await;
+                                if let Ok(ref snap) = out {
+                                    sync_alarm_audio(&mut was_alarm_ringing, snap.alarm_ringing, &audio, &prefs_repo).await;
+                                }
+                                let _ = reply.send(out);
                             }
                             EngineCommand::StopAlarm { reply } => {
                                 if let Err(err) = reconcile_pending_topic(
@@ -370,9 +433,11 @@ impl PomodoroEngineHandle {
                                     continue;
                                 }
                                 let res = machine.stop_alarm(now);
-                                let _ = reply.send(
-                                    finish_transition(&mut machine, &persistence, res, &on_snapshot).await
-                                );
+                                let out = finish_transition(&mut machine, &persistence, res, &on_snapshot).await;
+                                if let Ok(ref snap) = out {
+                                    sync_alarm_audio(&mut was_alarm_ringing, snap.alarm_ringing, &audio, &prefs_repo).await;
+                                }
+                                let _ = reply.send(out);
                             }
                             EngineCommand::SetTopic { topic, reply } => {
                                 if let Err(err) = reconcile_pending_topic(
@@ -388,9 +453,11 @@ impl PomodoroEngineHandle {
                                     continue;
                                 }
                                 let res = machine.set_topic(topic, now);
-                                let _ = reply.send(
-                                    finish_transition(&mut machine, &persistence, res, &on_snapshot).await
-                                );
+                                let out = finish_transition(&mut machine, &persistence, res, &on_snapshot).await;
+                                if let Ok(ref snap) = out {
+                                    sync_alarm_audio(&mut was_alarm_ringing, snap.alarm_ringing, &audio, &prefs_repo).await;
+                                }
+                                let _ = reply.send(out);
                             }
                             EngineCommand::UpdateTopic {
                                 topic_id,
@@ -424,9 +491,6 @@ impl PomodoroEngineHandle {
                                         let _ = reply.send(Err(err));
                                     }
                                     Err(DomainWriteError::Ambiguous(err)) => {
-                                        // Ambiguous result (timeout / dropped reply / worker crash):
-                                        // mark reconciliation required and attempt immediate reconciliation
-                                        // so the actor never continues with a stale config.
                                         pending_reconcile_topic = Some(topic_id);
                                         let _ = reconcile_pending_topic(
                                             &mut machine,
@@ -436,7 +500,6 @@ impl PomodoroEngineHandle {
                                             &on_snapshot,
                                         )
                                         .await;
-                                        // Never present an ambiguous persistence failure as success.
                                         let _ = reply.send(Err(err));
                                     }
                                 }
@@ -473,7 +536,20 @@ impl PomodoroEngineHandle {
                                 let res = store.delete_topic_record(topic_id).await;
                                 let _ = reply.send(res);
                             }
+                            EngineCommand::PreviewAlarm { settings, reply } => {
+                                let snap = machine.snapshot(now);
+                                if snap.alarm_ringing {
+                                    let _ = reply.send(Err(
+                                        "Cannot preview alarm while session alarm is ringing"
+                                            .to_string(),
+                                    ));
+                                    continue;
+                                }
+                                let res = audio.preview_alarm(settings).await;
+                                let _ = reply.send(res);
+                            }
                             EngineCommand::Shutdown { reply } => {
+                                audio.stop_session_alarm();
                                 let _ = reply.send(());
                                 break;
                             }
@@ -484,6 +560,7 @@ impl PomodoroEngineHandle {
                             commit_intent(&mut machine, &persistence, out.persistence).await;
                             let snap = machine.snapshot(Instant::now());
                             on_snapshot(&snap);
+                            sync_alarm_audio(&mut was_alarm_ringing, snap.alarm_ringing, &audio, &prefs_repo).await;
                         }
                     }
                     _ = async {
@@ -614,6 +691,17 @@ impl PomodoroEngineHandle {
                 store,
                 reply,
             })
+            .await
+            .map_err(|_| "Pomodoro engine actor is stopped".to_string())?;
+        rx.await
+            .map_err(|_| "Pomodoro engine actor dropped reply".to_string())?
+    }
+
+    /// Coordinated alarm preview routed through the actor so it is blocked during `AlarmRinging`.
+    pub async fn preview_alarm(&self, settings: AlarmAudioSettings) -> Result<(), String> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(EngineCommand::PreviewAlarm { settings, reply })
             .await
             .map_err(|_| "Pomodoro engine actor is stopped".to_string())?;
         rx.await

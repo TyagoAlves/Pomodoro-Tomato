@@ -15,6 +15,7 @@
  * If not, see <https://www.gnu.org/licenses/>.
  */
 
+pub mod audio;
 pub mod bootstrap;
 pub mod db;
 pub mod engine;
@@ -23,6 +24,7 @@ pub mod windows;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use audio::{AlarmAudioSettings, AudioNotifier, AudioStatus, RodioAudioEngine};
 use bootstrap::{bootstrap_runtime, BootstrapReadiness};
 use db::repository::{
     SqliteDomainRepository, StatsPeriod, StatsRangeResult, StatsSummary, TopicRecord,
@@ -51,7 +53,7 @@ pub fn build_app_metadata() -> AppMetadata {
         version: env!("CARGO_PKG_VERSION"),
         license: "GPL-3.0-or-later",
         original_author: "Nishant Mishra",
-        migration_phase: "S3.3",
+        migration_phase: "S3.5",
     }
 }
 
@@ -203,6 +205,38 @@ async fn get_stats_range(
     repo.get_stats_range(start_date, end_date, topic_id).await
 }
 
+#[tauri::command]
+fn get_audio_status(audio: tauri::State<'_, RodioAudioEngine>) -> AudioStatus {
+    audio.audio_status()
+}
+
+#[tauri::command]
+async fn preview_alarm(
+    sound: Option<String>,
+    volume: Option<u8>,
+    engine: tauri::State<'_, PomodoroEngineHandle>,
+    repo: tauri::State<'_, SqliteDomainRepository>,
+) -> Result<(), String> {
+    let prefs = repo.get_all_preferences().await?;
+    let mut settings = AlarmAudioSettings::from_preferences(&prefs);
+    if let Some(s) = sound {
+        let trimmed = s.trim().to_string();
+        if !trimmed.is_empty() {
+            settings.sound = trimmed;
+        }
+    }
+    if let Some(v) = volume {
+        settings.volume = v.min(100);
+    }
+    settings.loop_alarm = false;
+    engine.preview_alarm(settings).await
+}
+
+#[tauri::command]
+fn stop_alarm_preview(audio: tauri::State<'_, RodioAudioEngine>) {
+    audio.stop_preview();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -227,6 +261,7 @@ pub fn run() {
                     app.manage(bundle.engine);
                     app.manage(bundle.repository);
                     app.manage(bundle.persistence);
+                    app.manage(bundle.audio);
                     Ok(())
                 }
                 BootstrapReadiness::Failed(reason) => Err(Box::new(std::io::Error::other(
@@ -256,7 +291,10 @@ pub fn run() {
             get_all_preferences,
             set_preference,
             get_stats_summary,
-            get_stats_range
+            get_stats_range,
+            get_audio_status,
+            preview_alarm,
+            stop_alarm_preview
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tomato Tauri application");
@@ -272,6 +310,6 @@ mod tests {
         assert_eq!(meta.name, "Tomato");
         assert_eq!(meta.license, "GPL-3.0-or-later");
         assert_eq!(meta.original_author, "Nishant Mishra");
-        assert_eq!(meta.migration_phase, "S3.3");
+        assert_eq!(meta.migration_phase, "S3.5");
     }
 }
