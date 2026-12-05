@@ -10,6 +10,7 @@ import {
   SegmentedListGroup,
   SegmentedListItem,
 } from "../../components/m3/SegmentedList";
+import { useTranslation } from "../../i18n/I18nContext";
 import {
   formatMinutes,
   type TimerPreviewState,
@@ -44,6 +45,7 @@ export function TimerSupportingPane({
   timerState,
   currentTopic,
 }: TimerSupportingPaneProps) {
+  const { t } = useTranslation();
   const isFocus = timerState.mode === "focus";
   const sessions = Array.from(
     { length: timerState.totalFocusCount },
@@ -54,7 +56,7 @@ export function TimerSupportingPane({
     <div className="flex h-full flex-col px-4 pb-36 pt-5">
       <header className="px-2 pb-4">
         <h2 className="font-tomato-topbar text-2xl leading-8 text-md-on-surface">
-          Up next
+          {t("timer.up_next")}
         </h2>
       </header>
 
@@ -86,7 +88,7 @@ export function TimerSupportingPane({
               <SegmentedListItem
                 index={0}
                 count={2}
-                title="Focus"
+                title={t("timer.mode.focus")}
                 supporting={formatMinutes(currentTopic.focusMinutes)}
                 leading={<StatusIcon status={focusStatus} />}
                 selected={isCurrentSession && isFocus}
@@ -95,7 +97,11 @@ export function TimerSupportingPane({
               <SegmentedListItem
                 index={1}
                 count={2}
-                title={isLastCycle ? "Long break" : "Short break"}
+                title={
+                  isLastCycle
+                    ? t("timer.mode.long_break")
+                    : t("timer.mode.short_break")
+                }
                 supporting={
                   isLastCycle
                     ? formatMinutes(currentTopic.longBreakMinutes)

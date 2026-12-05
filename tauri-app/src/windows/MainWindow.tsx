@@ -5,7 +5,7 @@
  * Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
  */
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { BarChart3, Settings, Timer } from "lucide-react";
 import {
   FloatingToolbar,
@@ -13,21 +13,26 @@ import {
   type ToolbarNavItem,
 } from "../components/m3/FloatingToolbar";
 import { usePomodoroEngine } from "../hooks/usePomodoroEngine";
+import { useTranslation } from "../i18n/I18nContext";
 import { SettingsScreen } from "../screens/settings/SettingsScreen";
 import type { SettingsSection } from "../screens/settings/types";
 import { StatsScreen } from "../screens/stats/StatsScreen";
 import { TimerScreen } from "../screens/timer/TimerScreen";
 
-const MAIN_DESTINATIONS: ToolbarNavItem[] = [
-  { id: "timer", label: "Timer", icon: Timer },
-  { id: "stats", label: "Stats", icon: BarChart3 },
-  { id: "settings", label: "Settings", icon: Settings },
-];
-
 export function MainWindow() {
+  const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<MainDestination>("timer");
   const [settingsSection, setSettingsSection] =
     useState<SettingsSection | null>("timer");
+
+  const mainDestinations = useMemo<ToolbarNavItem[]>(
+    () => [
+      { id: "timer", label: t("nav.timer"), icon: Timer },
+      { id: "stats", label: t("nav.stats"), icon: BarChart3 },
+      { id: "settings", label: t("nav.settings"), icon: Settings },
+    ],
+    [t]
+  );
 
   const {
     settings,
@@ -117,7 +122,7 @@ export function MainWindow() {
       </div>
 
       <FloatingToolbar
-        items={MAIN_DESTINATIONS}
+        items={mainDestinations}
         active={activeTab}
         onSelect={handleSelectTab}
       />

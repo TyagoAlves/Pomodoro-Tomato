@@ -7,6 +7,7 @@
 
 import { ArrowLeft, BarChart3 } from "lucide-react";
 import { DetailPlaceholder } from "../../components/m3/AdaptivePanes";
+import { useTranslation } from "../../i18n/I18nContext";
 import {
   formatDurationHm,
   PERIOD_SAMPLES,
@@ -45,16 +46,23 @@ export function StatsDetailPane({
   isLive = false,
   onBack,
 }: StatsDetailPaneProps) {
+  const { t } = useTranslation();
   if (!period) {
     return (
       <DetailPlaceholder
         icon={BarChart3}
-        label="Selecione um período para visualizar os detalhes."
+        label={t("stats.select_period_placeholder")}
       />
     );
   }
 
   const sample = periodData ?? PERIOD_SAMPLES[period];
+  const periodTitle =
+    period === "last_week"
+      ? t("stats.last_week")
+      : period === "last_month"
+        ? t("stats.last_month")
+        : t("stats.last_year");
 
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 px-6 pb-36 pt-5">
@@ -70,12 +78,10 @@ export function StatsDetailPane({
         </button>
         <div>
           <h2 className="font-tomato-topbar text-2xl leading-7 text-md-on-surface">
-            {sample.title}
+            {periodTitle}
           </h2>
           <p className="font-tomato-regular text-xs text-md-on-surface-variant">
-            {isLive
-              ? "Stats · Dados persistidos em SQLite"
-              : "Stats · Dados demonstrativos (S2.3)"}
+            {isLive ? t("stats.subtitle_live") : t("stats.subtitle_demo")}
           </p>
         </div>
       </header>
@@ -88,11 +94,12 @@ export function StatsDetailPane({
               {formatDurationHm(sample.avgFocusMinutesPerDay)}
             </span>
             <span className="font-tomato-expressive text-xs text-md-on-surface-variant">
-              focus per day (avg)
+              {t("stats.focus_per_day_avg")}
             </span>
           </div>
           <span className="rounded-full bg-md-primary-container px-3 py-1 text-xs font-semibold text-md-on-primary-container">
-            Meta: {formatDurationHm(sample.goalMinutes)}/dia
+            {t("stats.goal")}: {formatDurationHm(sample.goalMinutes)}
+            {t("stats.per_day")}
           </span>
         </div>
 
@@ -100,14 +107,14 @@ export function StatsDetailPane({
           <TimeLineChart
             data={sample.series}
             goalMinutes={sample.goalMinutes}
-            ariaLabel={`Gráfico detalhado: ${sample.title}`}
+            ariaLabel={`Gráfico detalhado: ${periodTitle}`}
           />
         ) : (
           <TimeColumnChart
             data={sample.series}
             goalMinutes={sample.goalMinutes}
             barVariant={period === "last_week" ? "wide" : "slim"}
-            ariaLabel={`Gráfico detalhado: ${sample.title}`}
+            ariaLabel={`Gráfico detalhado: ${periodTitle}`}
           />
         )}
       </section>
@@ -115,7 +122,7 @@ export function StatsDetailPane({
       {/* Focus / Break Ratio */}
       <section className="flex flex-col gap-3 rounded-[24px] bg-md-surface-container p-5">
         <h3 className="font-tomato-expressive text-base text-md-on-surface">
-          Focus / Break ratio
+          {t("stats.focus_break_ratio")}
         </h3>
         <FocusBreakRatioBar
           focusMinutes={sample.totalFocusMinutes}
@@ -127,10 +134,10 @@ export function StatsDetailPane({
       <section className="flex flex-col gap-3 rounded-[24px] bg-md-surface-container p-5">
         <div>
           <h3 className="font-tomato-expressive text-base text-md-on-surface">
-            Focus breakdown
+            {t("stats.focus_breakdown")}
           </h3>
           <p className="font-tomato-regular text-xs text-md-on-surface-variant">
-            Média diária por período do dia
+            {t("stats.daily_avg_time_of_day")}
           </p>
         </div>
         <FocusBreakdownBars buckets={sample.timeOfDay} />
@@ -140,7 +147,7 @@ export function StatsDetailPane({
       {period === "last_week" && (
         <section className="flex flex-col gap-3 rounded-[24px] bg-md-surface-container p-5">
           <h3 className="font-tomato-expressive text-base text-md-on-surface">
-            Focus history
+            {t("stats.focus_history")}
           </h3>
           <div className="grid grid-cols-7 gap-2">
             {sample.series.map((day, i) => (
@@ -163,7 +170,7 @@ export function StatsDetailPane({
       {period === "last_month" && (
         <section className="flex flex-col gap-3 rounded-[24px] bg-md-surface-container p-5">
           <h3 className="font-tomato-expressive text-base text-md-on-surface">
-            Focus calendar (30 days)
+            {t("stats.focus_calendar_30d")}
           </h3>
           <div className="grid grid-cols-7 gap-1.5">
             {sample.series.map((day, idx) => {

@@ -10,6 +10,7 @@ import {
   BellOff,
   Check,
   Pause,
+  PictureInPicture2,
   Play,
   Plus,
   RotateCcw,
@@ -17,6 +18,8 @@ import {
   SkipForward,
   Tag,
 } from "lucide-react";
+import { useTranslation } from "../../i18n/I18nContext";
+import { invokeOpenWidget } from "../../lib/tauri";
 import { TimerProgressIndicator } from "./TimerProgressIndicator";
 import type { TimerMode, TimerPreviewState, TopicPreview } from "./types";
 
@@ -34,17 +37,6 @@ interface TimerMainPaneProps {
   onOpenTopicSettings: () => void;
   snackbarVisible: boolean;
   onDismissSnackbar: () => void;
-}
-
-function modeLabel(mode: TimerMode): string {
-  switch (mode) {
-    case "focus":
-      return "Focus";
-    case "short_break":
-      return "Short break";
-    case "long_break":
-      return "Long break";
-  }
 }
 
 /**
@@ -70,11 +62,23 @@ export function TimerMainPane({
   snackbarVisible,
   onDismissSnackbar,
 }: TimerMainPaneProps) {
+  const { t } = useTranslation();
   const [showSessionCount, setShowSessionCount] = useState(
     timerState.showBrandTitle
   );
   const [topicMenuOpen, setTopicMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  const translatedModeLabel = (mode: TimerMode): string => {
+    switch (mode) {
+      case "focus":
+        return t("timer.mode.focus");
+      case "short_break":
+        return t("timer.mode.short_break");
+      case "long_break":
+        return t("timer.mode.long_break");
+    }
+  };
 
   useEffect(() => {
     setShowSessionCount(timerState.showBrandTitle);
@@ -100,6 +104,11 @@ export function TimerMainPane({
     };
   }, [topicMenuOpen]);
 
+  const formatTopicName = (topic: TopicPreview) =>
+    (topic.id === "1" || topic.id === "default") && topic.name === "Default"
+      ? t("topic.default_name")
+      : topic.name;
+
   const isFocus = timerState.mode === "focus";
   const canSwitchTopic = !timerState.running;
 
@@ -111,7 +120,7 @@ export function TimerMainPane({
 
   const titleText = timerState.showBrandTitle
     ? brandName
-    : modeLabel(timerState.mode);
+    : translatedModeLabel(timerState.mode);
 
   const playButtonTone = timerState.running
     ? isFocus
@@ -130,6 +139,19 @@ export function TimerMainPane({
     <div className="relative flex h-full w-full flex-col">
       {/* TopAppBar */}
       <header className="relative flex shrink-0 items-center justify-center px-4 pb-2 pt-5">
+        {/* Floating Widget Quick Action (left side of TopAppBar) */}
+        <div className="absolute left-3 top-4">
+          <button
+            type="button"
+            onClick={() => void invokeOpenWidget().catch(() => {})}
+            aria-label={t("widget.open")}
+            title={t("widget.title")}
+            className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-md-surface-container-high text-md-on-surface-variant transition-all duration-200 hover:bg-md-surface-container-highest focus:outline-none focus-visible:ring-2 focus-visible:ring-md-primary"
+          >
+            <PictureInPicture2 className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+
         <div className="flex flex-col items-center text-center">
           <h1
             className={`font-tomato-topbar text-[32px] leading-8 transition-colors duration-300 ${titleColorClass}`}
@@ -137,7 +159,7 @@ export function TimerMainPane({
             {titleText}
           </h1>
           <p className="font-tomato-regular mt-1 text-sm text-md-on-surface-variant">
-            {currentTopic.name}
+            {formatTopicName(currentTopic)}
           </p>
         </div>
 
@@ -195,7 +217,7 @@ export function TimerMainPane({
                           : "bg-tomato-list-item text-md-on-surface font-tomato-regular hover:bg-md-surface-container-highest"
                       } ${!canSwitchTopic ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
                     >
-                      <span>{topic.name}</span>
+                      <span>{formatTopicName(topic)}</span>
                       {selected && (
                         <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
                       )}
@@ -216,7 +238,7 @@ export function TimerMainPane({
                   className="font-tomato-regular flex cursor-pointer items-center gap-2 rounded-t-[12px] rounded-b-[4px] bg-tomato-list-item px-3 py-2 text-left text-[13px] text-md-on-surface transition-colors hover:bg-md-surface-container-highest"
                 >
                   <Plus className="h-4 w-4 text-md-on-surface-variant" aria-hidden="true" />
-                  <span>Create new topic</span>
+                  <span>{t("timer.create_new_topic")}</span>
                 </button>
                 <button
                   type="button"
@@ -228,7 +250,7 @@ export function TimerMainPane({
                   className="font-tomato-regular flex cursor-pointer items-center gap-2 rounded-t-[4px] rounded-b-[12px] bg-tomato-list-item px-3 py-2 text-left text-[13px] text-md-on-surface transition-colors hover:bg-md-surface-container-highest"
                 >
                   <Settings className="h-4 w-4 text-md-on-surface-variant" aria-hidden="true" />
-                  <span>Topic settings</span>
+                  <span>{t("timer.topic_settings")}</span>
                 </button>
               </div>
             </div>
@@ -261,7 +283,8 @@ export function TimerMainPane({
             </span>
             {showSessionCount && (
               <span className="font-tomato-expressive mt-1.5 text-[22px] leading-7 text-md-outline">
-                {timerState.currentFocusCount} of {timerState.totalFocusCount}
+                {timerState.currentFocusCount} {t("timer.of")}{" "}
+                {timerState.totalFocusCount}
               </span>
             )}
           </button>
@@ -275,7 +298,7 @@ export function TimerMainPane({
             className="font-tomato-expressive mt-3 flex cursor-pointer items-center gap-2 rounded-full bg-md-error px-5 py-2.5 text-sm text-md-on-error shadow-md transition-transform active:scale-95"
           >
             <BellOff className="h-4 w-4" aria-hidden="true" />
-            <span>Stop alarm</span>
+            <span>{t("timer.stop_alarm")}</span>
           </button>
         )}
 
@@ -324,7 +347,7 @@ export function TimerMainPane({
         {/* Compact "Up next" block shown only on narrow viewports (< 840px) */}
         <div className="mt-6 flex flex-col items-center text-center min-[840px]:hidden">
           <span className="font-tomato-expressive text-sm text-md-on-surface-variant">
-            Up next
+            {t("timer.up_next")}
           </span>
           <span
             className={`font-tomato-clock mt-0.5 text-[22px] leading-7 ${
@@ -336,7 +359,7 @@ export function TimerMainPane({
             {timerState.nextTimeStr}
           </span>
           <span className="font-tomato-expressive text-base text-md-on-surface">
-            {modeLabel(timerState.nextMode)}
+            {translatedModeLabel(timerState.nextMode)}
           </span>
         </div>
       </div>
@@ -347,13 +370,13 @@ export function TimerMainPane({
           role="status"
           className="absolute bottom-24 left-1/2 z-30 flex -translate-x-1/2 items-center gap-4 rounded-xl bg-md-inverse-surface px-4 py-3 text-sm text-md-inverse-on-surface shadow-lg"
         >
-          <span className="font-tomato-regular">Timer reset</span>
+          <span className="font-tomato-regular">{t("timer.reset_snackbar")}</span>
           <button
             type="button"
             onClick={onUndoReset}
             className="font-tomato-expressive cursor-pointer text-md-inverse-primary hover:underline"
           >
-            Undo
+            {t("timer.undo")}
           </button>
           <button
             type="button"

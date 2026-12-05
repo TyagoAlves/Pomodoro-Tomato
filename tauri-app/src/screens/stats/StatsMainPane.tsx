@@ -6,6 +6,7 @@
  */
 
 import { BarChart2 } from "lucide-react";
+import { useTranslation } from "../../i18n/I18nContext";
 import {
   formatDurationHm,
   LAST_MONTH_SAMPLE,
@@ -41,6 +42,7 @@ export function StatsMainPane({
   periods,
   lifetimeFocusMinutes = LIFETIME_FOCUS_MINUTES_SAMPLE,
 }: StatsMainPaneProps) {
+  const { t } = useTranslation();
   const weekData = periods?.last_week ?? LAST_WEEK_SAMPLE;
   const monthData = periods?.last_month ?? LAST_MONTH_SAMPLE;
   const yearData = periods?.last_year ?? LAST_YEAR_SAMPLE;
@@ -53,24 +55,24 @@ export function StatsMainPane({
     <div className="flex flex-col gap-3 px-4 pb-36 pt-5">
       <header className="pb-1">
         <h1 className="font-tomato-topbar text-center text-[32px] leading-8 text-md-on-surface">
-          Stats
+          {t("stats.title")}
         </h1>
       </header>
 
       {/* Today Section */}
       <section aria-label="Estatísticas de hoje" className="space-y-2.5">
         <h2 className="font-tomato-topbar px-2 text-xl text-md-on-surface">
-          Today
+          {t("stats.today")}
         </h2>
         <div className="grid grid-cols-2 gap-2">
           <div className="rounded-[24px] bg-md-primary-container p-4 text-md-on-primary-container">
-            <p className="font-tomato-expressive text-sm">Focus</p>
+            <p className="font-tomato-expressive text-sm">{t("stats.focus")}</p>
             <p className="font-tomato-expressive mt-1 text-[30px] leading-9 tabular-nums">
               {formatDurationHm(todayStats.focusMinutes)}
             </p>
           </div>
           <div className="rounded-[24px] bg-md-tertiary-container p-4 text-md-on-tertiary-container">
-            <p className="font-tomato-expressive text-sm">Break</p>
+            <p className="font-tomato-expressive text-sm">{t("stats.break")}</p>
             <p className="font-tomato-expressive mt-1 text-[30px] leading-9 tabular-nums">
               {formatDurationHm(todayStats.breakMinutes)}
             </p>
@@ -89,7 +91,7 @@ export function StatsMainPane({
         >
           <div className="flex items-center justify-between">
             <h3 className="font-tomato-topbar text-xl text-md-on-surface">
-              {weekData.title}
+              {t("stats.last_week")}
             </h3>
             <BarChart2
               className="h-5 w-5 text-md-on-surface-variant"
@@ -101,7 +103,7 @@ export function StatsMainPane({
               {formatDurationHm(weekData.avgFocusMinutesPerDay)}
             </span>
             <span className="font-tomato-expressive text-xs text-md-on-surface-variant">
-              focus per day (avg)
+              {t("stats.focus_per_day_avg")}
             </span>
           </div>
           <TimeColumnChart
@@ -122,7 +124,7 @@ export function StatsMainPane({
         >
           <div className="flex items-center justify-between">
             <h3 className="font-tomato-topbar text-xl text-md-on-surface">
-              {monthData.title}
+              {t("stats.last_month")}
             </h3>
             <BarChart2
               className="h-5 w-5 text-md-on-surface-variant"
@@ -134,7 +136,7 @@ export function StatsMainPane({
               {formatDurationHm(monthData.avgFocusMinutesPerDay)}
             </span>
             <span className="font-tomato-expressive text-xs text-md-on-surface-variant">
-              focus per day (avg)
+              {t("stats.focus_per_day_avg")}
             </span>
           </div>
           <TimeColumnChart
@@ -155,7 +157,7 @@ export function StatsMainPane({
         >
           <div className="flex items-center justify-between">
             <h3 className="font-tomato-topbar text-xl text-md-on-surface">
-              {yearData.title}
+              {t("stats.last_year")}
             </h3>
             <BarChart2
               className="h-5 w-5 text-md-on-surface-variant"
@@ -167,7 +169,7 @@ export function StatsMainPane({
               {formatDurationHm(yearData.avgFocusMinutesPerDay)}
             </span>
             <span className="font-tomato-expressive text-xs text-md-on-surface-variant">
-              focus per day (avg)
+              {t("stats.focus_per_day_avg")}
             </span>
           </div>
           <TimeLineChart
@@ -185,14 +187,14 @@ export function StatsMainPane({
         className="flex flex-col gap-2 rounded-[20px] bg-tomato-list-item p-5"
       >
         <h3 className="font-tomato-expressive text-xl text-md-on-surface">
-          Lifetime
+          {t("stats.lifetime")}
         </h3>
         <div className="flex items-baseline gap-2">
           <span className="font-tomato-expressive text-3xl tabular-nums text-md-on-surface">
             {formatDurationHm(lifetimeFocusMinutes)}
           </span>
           <span className="font-tomato-expressive text-xs text-md-on-surface-variant">
-            total
+            {t("stats.total")}
           </span>
         </div>
       </section>

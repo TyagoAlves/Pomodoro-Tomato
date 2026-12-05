@@ -7,6 +7,7 @@
 
 import { useState } from "react";
 import { ListDetailLayout } from "../../components/m3/AdaptivePanes";
+import { useTranslation } from "../../i18n/I18nContext";
 import type {
   AppMetadata,
   AudioStatus,
@@ -60,6 +61,7 @@ export function SettingsScreen({
   onPreviewAlarm,
   errorMessage,
 }: SettingsScreenProps) {
+  const { t } = useTranslation();
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   return (
@@ -109,11 +111,10 @@ export function SettingsScreen({
               id="reset-dialog-title"
               className="font-tomato-topbar text-xl text-md-on-surface"
             >
-              Reset data?
+              {t("settings.reset_dialog.title")}
             </h3>
             <p className="font-tomato-regular mt-2 text-sm text-md-on-surface-variant">
-              Restaura as configurações de preview da interface para os valores
-              padrão do Tomato.
+              {t("settings.reset_dialog.body")}
             </p>
             <div className="mt-6 flex justify-end gap-2">
               <button
@@ -121,7 +122,7 @@ export function SettingsScreen({
                 onClick={() => setConfirmResetOpen(false)}
                 className="font-tomato-expressive cursor-pointer rounded-full px-4 py-2 text-sm text-md-primary hover:bg-md-primary/10"
               >
-                Cancel
+                {t("settings.reset_dialog.cancel")}
               </button>
               <button
                 type="button"
@@ -131,7 +132,7 @@ export function SettingsScreen({
                 }}
                 className="font-tomato-expressive cursor-pointer rounded-full bg-md-error px-4 py-2 text-sm text-md-on-error hover:opacity-90"
               >
-                Reset
+                {t("settings.reset_dialog.confirm")}
               </button>
             </div>
           </div>

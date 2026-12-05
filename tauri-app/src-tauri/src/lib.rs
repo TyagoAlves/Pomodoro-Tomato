@@ -28,14 +28,27 @@ use audio::{AlarmAudioSettings, AudioNotifier, AudioStatus, RodioAudioEngine};
 use bootstrap::{bootstrap_runtime, BootstrapReadiness};
 use db::repository::{
     SqliteDomainRepository, StatsPeriod, StatsRangeResult, StatsSummary, TopicRecord,
-    TopicUpsertInput,
+    TopicUpsertInput, WidgetSettingsRecord,
 };
 use db::SqliteTarget;
 use engine::types::{TimerSnapshot, TopicTimerConfig};
 use engine::{PomodoroEngineHandle, TIMER_STATE_EVENT};
 use serde::Serialize;
-use tauri::{Emitter, Manager};
-use windows::{window_blueprints, WindowBlueprint};
+use tauri::{Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+use windows::{
+    compute_preset_position, preset_dimensions, window_blueprints, MonitorInfo, WindowBlueprint,
+    WIDGET_WINDOW_LABEL,
+};
+
+pub const PREFERENCES_UPDATED_EVENT: &str = "preferences:updated";
+pub const WIDGET_SETTINGS_UPDATED_EVENT: &str = "widget:settings-updated";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreferenceUpdatedPayload {
+    pub key: String,
+    pub value: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,7 +66,7 @@ pub fn build_app_metadata() -> AppMetadata {
         version: env!("CARGO_PKG_VERSION"),
         license: "GPL-3.0-or-later",
         original_author: "Nishant Mishra",
-        migration_phase: "S3.5",
+        migration_phase: "S4.2",
     }
 }
 
@@ -181,9 +194,15 @@ async fn get_all_preferences(
 async fn set_preference(
     key: String,
     value: String,
+    app: tauri::AppHandle,
     repo: tauri::State<'_, SqliteDomainRepository>,
 ) -> Result<(), String> {
-    repo.set_preference(key, value).await
+    repo.set_preference(key.clone(), value.clone()).await?;
+    let _ = app.emit(
+        PREFERENCES_UPDATED_EVENT,
+        PreferenceUpdatedPayload { key, value },
+    );
+    Ok(())
 }
 
 #[tauri::command]
@@ -235,6 +254,183 @@ async fn preview_alarm(
 #[tauri::command]
 fn stop_alarm_preview(audio: tauri::State<'_, RodioAudioEngine>) {
     audio.stop_preview();
+}
+
+fn collect_monitors(app: &tauri::AppHandle) -> Vec<MonitorInfo> {
+    let primary_name = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .and_then(|m| m.name().cloned());
+    let monitors = app.available_monitors().unwrap_or_default();
+    monitors
+        .into_iter()
+        .enumerate()
+        .map(|(idx, m)| {
+            let name = m
+                .name()
+                .cloned()
+                .unwrap_or_else(|| format!("Monitor {}", idx + 1));
+            let pos = m.position();
+            let size = m.size();
+            let is_primary = primary_name
+                .as_deref()
+                .map(|p| p == name.as_str())
+                .unwrap_or(idx == 0);
+            MonitorInfo {
+                id: format!("monitor-{idx}"),
+                name,
+                x: pos.x,
+                y: pos.y,
+                width: size.width,
+                height: size.height,
+                scale_factor: m.scale_factor(),
+                is_primary,
+            }
+        })
+        .collect()
+}
+
+fn apply_widget_window_settings(
+    app: &tauri::AppHandle,
+    win: &tauri::WebviewWindow,
+    settings: &WidgetSettingsRecord,
+) {
+    let (w, h) = if settings.size_preset == "custom" {
+        (settings.width, settings.height)
+    } else {
+        preset_dimensions(&settings.size_preset)
+    };
+    let _ = win.set_size(LogicalSize::new(f64::from(w), f64::from(h)));
+    let _ = win.set_always_on_top(settings.always_on_top);
+
+    let ignore_cursor = settings.mode == "presentation" && settings.click_through;
+    let _ = win.set_ignore_cursor_events(ignore_cursor);
+
+    let monitors = collect_monitors(app);
+    let target_monitor = settings
+        .monitor_id
+        .as_deref()
+        .and_then(|id| monitors.iter().find(|m| m.id == id))
+        .or_else(|| monitors.iter().find(|m| m.is_primary))
+        .or_else(|| monitors.first());
+
+    if settings.position_preset == "custom" {
+        if let (Some(x), Some(y)) = (settings.x, settings.y) {
+            let _ = win.set_position(PhysicalPosition::new(x, y));
+        }
+    } else if let Some(mon) = target_monitor {
+        let (x, y) = compute_preset_position(mon, &settings.position_preset, w, h);
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+    }
+}
+
+#[tauri::command]
+fn list_monitors(app: tauri::AppHandle) -> Vec<MonitorInfo> {
+    collect_monitors(&app)
+}
+
+#[tauri::command]
+async fn get_widget_settings(
+    repo: tauri::State<'_, SqliteDomainRepository>,
+) -> Result<WidgetSettingsRecord, String> {
+    repo.get_widget_settings().await
+}
+
+#[tauri::command]
+async fn update_widget_settings(
+    mut settings: WidgetSettingsRecord,
+    app: tauri::AppHandle,
+    repo: tauri::State<'_, SqliteDomainRepository>,
+) -> Result<WidgetSettingsRecord, String> {
+    if settings.size_preset != "custom" {
+        let (w, h) = preset_dimensions(&settings.size_preset);
+        settings.width = w;
+        settings.height = h;
+    }
+    let saved = repo.save_widget_settings(settings).await?;
+    if let Some(win) = app.get_webview_window(WIDGET_WINDOW_LABEL) {
+        apply_widget_window_settings(&app, &win, &saved);
+    }
+    let _ = app.emit(WIDGET_SETTINGS_UPDATED_EVENT, &saved);
+    Ok(saved)
+}
+
+#[tauri::command]
+async fn open_widget(
+    app: tauri::AppHandle,
+    repo: tauri::State<'_, SqliteDomainRepository>,
+) -> Result<WidgetSettingsRecord, String> {
+    let mut settings = repo.get_widget_settings().await?;
+    settings.visible = true;
+    let saved = repo.save_widget_settings(settings).await?;
+
+    if let Some(existing) = app.get_webview_window(WIDGET_WINDOW_LABEL) {
+        apply_widget_window_settings(&app, &existing, &saved);
+        let _ = existing.show();
+        let _ = existing.set_focus();
+    } else {
+        let (w, h) = if saved.size_preset == "custom" {
+            (saved.width, saved.height)
+        } else {
+            preset_dimensions(&saved.size_preset)
+        };
+        let win = WebviewWindowBuilder::new(
+            &app,
+            WIDGET_WINDOW_LABEL,
+            WebviewUrl::App("index.html".into()),
+        )
+        .title("Tomato Widget")
+        .inner_size(f64::from(w), f64::from(h))
+        .transparent(true)
+        .decorations(false)
+        .always_on_top(saved.always_on_top)
+        .skip_taskbar(false)
+        .resizable(true)
+        .shadow(false)
+        .build()
+        .map_err(|e| format!("Failed to create floating widget window: {e}"))?;
+
+        apply_widget_window_settings(&app, &win, &saved);
+    }
+
+    let _ = app.emit(WIDGET_SETTINGS_UPDATED_EVENT, &saved);
+    Ok(saved)
+}
+
+#[tauri::command]
+async fn close_widget(
+    app: tauri::AppHandle,
+    repo: tauri::State<'_, SqliteDomainRepository>,
+) -> Result<WidgetSettingsRecord, String> {
+    if let Some(existing) = app.get_webview_window(WIDGET_WINDOW_LABEL) {
+        let _ = existing.close();
+    }
+    let mut settings = repo.get_widget_settings().await?;
+    settings.visible = false;
+    let saved = repo.save_widget_settings(settings).await?;
+    let _ = app.emit(WIDGET_SETTINGS_UPDATED_EVENT, &saved);
+    Ok(saved)
+}
+
+#[tauri::command]
+async fn reset_widget_position(
+    app: tauri::AppHandle,
+    repo: tauri::State<'_, SqliteDomainRepository>,
+) -> Result<WidgetSettingsRecord, String> {
+    let mut settings = repo.get_widget_settings().await?;
+    settings.x = None;
+    settings.y = None;
+    settings.monitor_id = None;
+    settings.position_preset = "top_right".to_string();
+    settings.mode = "edit".to_string();
+    settings.click_through = false;
+    let saved = repo.save_widget_settings(settings).await?;
+    if let Some(win) = app.get_webview_window(WIDGET_WINDOW_LABEL) {
+        apply_widget_window_settings(&app, &win, &saved);
+    }
+    let _ = app.emit(WIDGET_SETTINGS_UPDATED_EVENT, &saved);
+    Ok(saved)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -294,7 +490,13 @@ pub fn run() {
             get_stats_range,
             get_audio_status,
             preview_alarm,
-            stop_alarm_preview
+            stop_alarm_preview,
+            list_monitors,
+            get_widget_settings,
+            update_widget_settings,
+            open_widget,
+            close_widget,
+            reset_widget_position
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tomato Tauri application");
@@ -310,6 +512,6 @@ mod tests {
         assert_eq!(meta.name, "Tomato");
         assert_eq!(meta.license, "GPL-3.0-or-later");
         assert_eq!(meta.original_author, "Nishant Mishra");
-        assert_eq!(meta.migration_phase, "S3.5");
+        assert_eq!(meta.migration_phase, "S4.2");
     }
 }

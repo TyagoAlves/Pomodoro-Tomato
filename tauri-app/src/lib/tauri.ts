@@ -124,13 +124,69 @@ export type AudioStatus =
   | { status: "ready" }
   | { status: "unavailable"; reason: string };
 
+export type WidgetSizePreset = "small" | "medium" | "large" | "custom";
+export type WidgetPositionPreset =
+  | "top_right"
+  | "top_left"
+  | "bottom_right"
+  | "bottom_left"
+  | "custom";
+export type WidgetMode = "edit" | "presentation";
+
+export interface WidgetSettingsRecord {
+  x: number | null;
+  y: number | null;
+  monitorId: string | null;
+  width: number;
+  height: number;
+  sizePreset: WidgetSizePreset;
+  positionPreset: WidgetPositionPreset;
+  alwaysOnTop: boolean;
+  clickThrough: boolean;
+  mode: WidgetMode;
+  visible: boolean;
+}
+
+export interface MonitorInfo {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  scaleFactor: number;
+  isPrimary: boolean;
+}
+
+export const DEFAULT_WIDGET_SETTINGS: WidgetSettingsRecord = {
+  x: null,
+  y: null,
+  monitorId: null,
+  width: 280,
+  height: 140,
+  sizePreset: "medium",
+  positionPreset: "top_right",
+  alwaysOnTop: true,
+  clickThrough: false,
+  mode: "edit",
+  visible: false,
+};
+
 export const TIMER_STATE_EVENT = "timer:state";
+export const PREFERENCES_UPDATED_EVENT = "preferences:updated";
+export const WIDGET_SETTINGS_UPDATED_EVENT = "widget:settings-updated";
+
+export interface PreferenceUpdatedPayload {
+  key: string;
+  value: string;
+}
 
 export const PREF_ALARM_ENABLED = "alarm.enabled";
 export const PREF_ALARM_VOLUME = "alarm.volume";
 export const PREF_ALARM_SOUND = "alarm.sound";
 export const PREF_ALARM_LOOP = "alarm.loop";
 export const PREF_THEME_MODE = "appearance.theme";
+export const PREF_LANGUAGE = "appearance.language";
 export const PREF_ALWAYS_ON_DISPLAY = "timer.always_on_display";
 export const PREF_DO_NOT_DISTURB = "timer.do_not_disturb";
 export const PREF_USE_MEDIA_VOLUME = "alarm.use_media_volume";
@@ -278,6 +334,14 @@ export async function listenTimerState(
   });
 }
 
+export async function listenPreferencesUpdated(
+  onUpdate: (payload: PreferenceUpdatedPayload) => void
+): Promise<() => void> {
+  return listen<PreferenceUpdatedPayload>(PREFERENCES_UPDATED_EVENT, (event) => {
+    onUpdate(event.payload);
+  });
+}
+
 // --- Domain Repository IPC (Topics, Preferences, Statistics) ---
 
 export async function invokeListTopics(): Promise<TopicRecord[]> {
@@ -354,4 +418,69 @@ export async function invokePreviewAlarm(
 
 export async function invokeStopAlarmPreview(): Promise<void> {
   return invoke<void>("stop_alarm_preview");
+}
+
+// --- Floating Transparent Widget IPC (S4.2) ---
+
+export async function invokeListMonitors(): Promise<MonitorInfo[]> {
+  if (!isTauriRuntime()) {
+    return [
+      {
+        id: "monitor-0",
+        name: "Primary Monitor",
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+        scaleFactor: 1,
+        isPrimary: true,
+      },
+    ];
+  }
+  return invoke<MonitorInfo[]>("list_monitors");
+}
+
+export async function invokeGetWidgetSettings(): Promise<WidgetSettingsRecord> {
+  if (!isTauriRuntime()) {
+    return DEFAULT_WIDGET_SETTINGS;
+  }
+  return invoke<WidgetSettingsRecord>("get_widget_settings");
+}
+
+export async function invokeUpdateWidgetSettings(
+  settings: WidgetSettingsRecord
+): Promise<WidgetSettingsRecord> {
+  if (!isTauriRuntime()) {
+    return settings;
+  }
+  return invoke<WidgetSettingsRecord>("update_widget_settings", { settings });
+}
+
+export async function invokeOpenWidget(): Promise<WidgetSettingsRecord> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_WIDGET_SETTINGS, visible: true };
+  }
+  return invoke<WidgetSettingsRecord>("open_widget");
+}
+
+export async function invokeCloseWidget(): Promise<WidgetSettingsRecord> {
+  if (!isTauriRuntime()) {
+    return { ...DEFAULT_WIDGET_SETTINGS, visible: false };
+  }
+  return invoke<WidgetSettingsRecord>("close_widget");
+}
+
+export async function invokeResetWidgetPosition(): Promise<WidgetSettingsRecord> {
+  if (!isTauriRuntime()) {
+    return DEFAULT_WIDGET_SETTINGS;
+  }
+  return invoke<WidgetSettingsRecord>("reset_widget_position");
+}
+
+export async function listenWidgetSettingsUpdated(
+  onUpdate: (settings: WidgetSettingsRecord) => void
+): Promise<() => void> {
+  return listen<WidgetSettingsRecord>(WIDGET_SETTINGS_UPDATED_EVENT, (event) => {
+    onUpdate(event.payload);
+  });
 }

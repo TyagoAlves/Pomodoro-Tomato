@@ -235,6 +235,82 @@ pub struct StatsRangeResult {
     pub daily: Vec<DailyStatAggregate>,
 }
 
+/// Persisted configuration for the independent floating transparent widget (S4.2),
+/// backed by the `widget_settings` table created in schema v1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WidgetSettingsRecord {
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    pub monitor_id: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub size_preset: String,
+    pub position_preset: String,
+    pub always_on_top: bool,
+    pub click_through: bool,
+    pub mode: String,
+    pub visible: bool,
+}
+
+impl Default for WidgetSettingsRecord {
+    fn default() -> Self {
+        Self {
+            x: None,
+            y: None,
+            monitor_id: None,
+            width: 280,
+            height: 140,
+            size_preset: "medium".to_string(),
+            position_preset: "top_right".to_string(),
+            always_on_top: true,
+            click_through: false,
+            mode: "edit".to_string(),
+            visible: false,
+        }
+    }
+}
+
+impl WidgetSettingsRecord {
+    pub fn validate(&self) -> Result<Self, String> {
+        let size_preset = match self.size_preset.as_str() {
+            "small" | "medium" | "large" | "custom" => self.size_preset.clone(),
+            other => {
+                return Err(format!("Invalid widget size_preset '{other}'"));
+            }
+        };
+        let position_preset = match self.position_preset.as_str() {
+            "top_right" | "top_left" | "bottom_right" | "bottom_left" | "custom" => {
+                self.position_preset.clone()
+            }
+            other => {
+                return Err(format!("Invalid widget position_preset '{other}'"));
+            }
+        };
+        let mode = match self.mode.as_str() {
+            "edit" | "presentation" => self.mode.clone(),
+            other => {
+                return Err(format!("Invalid widget mode '{other}'"));
+            }
+        };
+        let width = self.width.clamp(160, 1200);
+        let height = self.height.clamp(80, 800);
+        Ok(Self {
+            x: self.x,
+            y: self.y,
+            monitor_id: self.monitor_id.clone(),
+            width,
+            height,
+            size_preset,
+            position_preset,
+            always_on_top: self.always_on_top,
+            click_through: self.click_through,
+            mode,
+            visible: self.visible,
+        })
+    }
+}
+
 /// Domain repository sharing the single dedicated `tomato-sqlite-worker` channel.
 /// Handles Topics, Preferences, and Statistics without ever exposing `rusqlite::Connection`.
 #[derive(Clone)]
@@ -382,6 +458,27 @@ impl SqliteDomainRepository {
                 start_date: start_str,
                 end_date: end_str,
                 topic_id,
+                reply,
+            }
+        })
+        .await
+    }
+
+    pub async fn get_widget_settings(&self) -> Result<WidgetSettingsRecord, String> {
+        SqliteEnginePersistence::execute(self.tx.clone(), self.op_timeout, |reply| {
+            DbCommand::GetWidgetSettings { reply }
+        })
+        .await
+    }
+
+    pub async fn save_widget_settings(
+        &self,
+        settings: WidgetSettingsRecord,
+    ) -> Result<WidgetSettingsRecord, String> {
+        let validated = settings.validate()?;
+        SqliteEnginePersistence::execute(self.tx.clone(), self.op_timeout, |reply| {
+            DbCommand::SaveWidgetSettings {
+                settings: validated,
                 reply,
             }
         })

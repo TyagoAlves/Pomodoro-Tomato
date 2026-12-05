@@ -6,8 +6,9 @@
  */
 
 import { useEffect } from "react";
+import { I18nProvider } from "./i18n/I18nContext";
 import { MainWindow } from "./windows/MainWindow";
-import { WidgetPlaceholder } from "./windows/WidgetPlaceholder";
+import { WidgetWindow } from "./windows/WidgetWindow";
 import { resolveWindowRole } from "./windows/windowRegistry";
 
 export function App() {
@@ -17,11 +18,11 @@ export function App() {
     document.documentElement.dataset.windowRole = role;
   }, [role]);
 
-  if (role === "pomodoro_widget") {
-    return <WidgetPlaceholder />;
-  }
-
-  return <MainWindow />;
+  return (
+    <I18nProvider>
+      {role === "pomodoro_widget" ? <WidgetWindow /> : <MainWindow />}
+    </I18nProvider>
+  );
 }
 
 export default App;

@@ -35,7 +35,7 @@ use crate::engine::types::{
 use migrations::{initialize_and_migrate, TIMER_SNAPSHOT_SCHEMA_VERSION};
 pub use repository::{
     DailyStatAggregate, DomainWriteError, SqliteDomainRepository, StatsPeriod, StatsRangeResult,
-    StatsSummary, TopicRecord, TopicUpsertInput,
+    StatsSummary, TopicRecord, TopicUpsertInput, WidgetSettingsRecord,
 };
 
 pub const DEFAULT_DB_OP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -120,6 +120,13 @@ pub(crate) enum DbCommand {
         end_date: String,
         topic_id: Option<i64>,
         reply: oneshot::Sender<Result<StatsRangeResult, String>>,
+    },
+    GetWidgetSettings {
+        reply: oneshot::Sender<Result<WidgetSettingsRecord, String>>,
+    },
+    SaveWidgetSettings {
+        settings: WidgetSettingsRecord,
+        reply: oneshot::Sender<Result<WidgetSettingsRecord, String>>,
     },
     CountAppliedFlushes {
         reply: oneshot::Sender<Result<i64, String>>,
@@ -278,6 +285,14 @@ impl SqliteEnginePersistence {
                         } => {
                             let res =
                                 handle_get_stats_range(&conn, &start_date, &end_date, topic_id);
+                            let _ = reply.send(res);
+                        }
+                        DbCommand::GetWidgetSettings { reply } => {
+                            let res = handle_get_widget_settings(&conn);
+                            let _ = reply.send(res);
+                        }
+                        DbCommand::SaveWidgetSettings { settings, reply } => {
+                            let res = handle_save_widget_settings(&mut conn, &settings);
                             let _ = reply.send(res);
                         }
                         DbCommand::CountAppliedFlushes { reply } => {
@@ -1354,6 +1369,138 @@ fn handle_get_stats_range(
         },
         daily,
     })
+}
+
+fn handle_get_widget_settings(conn: &Connection) -> Result<WidgetSettingsRecord, String> {
+    let row_opt: Option<(
+        Option<i64>,
+        Option<i64>,
+        Option<String>,
+        i64,
+        i64,
+        String,
+        String,
+        i64,
+        i64,
+        String,
+        i64,
+    )> = conn
+        .query_row(
+            "SELECT x, y, monitor_id, width, height, size_preset, position_preset, always_on_top, click_through, mode, visible
+             FROM widget_settings WHERE id = 1",
+            [],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                    row.get(7)?,
+                    row.get(8)?,
+                    row.get(9)?,
+                    row.get(10)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| format!("Failed to read widget_settings: {e}"))?;
+
+    let Some((
+        x,
+        y,
+        monitor_id,
+        width,
+        height,
+        size_preset,
+        position_preset,
+        always_on_top,
+        click_through,
+        mode,
+        visible,
+    )) = row_opt
+    else {
+        return Ok(WidgetSettingsRecord::default());
+    };
+
+    let x_i32 =
+        match x {
+            Some(v) => Some(i32::try_from(v).map_err(|_| {
+                format!("Integrity error: widget_settings.x ({v}) out of i32 range")
+            })?),
+            None => None,
+        };
+    let y_i32 =
+        match y {
+            Some(v) => Some(i32::try_from(v).map_err(|_| {
+                format!("Integrity error: widget_settings.y ({v}) out of i32 range")
+            })?),
+            None => None,
+        };
+
+    WidgetSettingsRecord {
+        x: x_i32,
+        y: y_i32,
+        monitor_id,
+        width: from_sqlite_u32_min1(width, "widget_settings.width")?,
+        height: from_sqlite_u32_min1(height, "widget_settings.height")?,
+        size_preset,
+        position_preset,
+        always_on_top: always_on_top != 0,
+        click_through: click_through != 0,
+        mode,
+        visible: visible != 0,
+    }
+    .validate()
+}
+
+fn handle_save_widget_settings(
+    conn: &mut Connection,
+    settings: &WidgetSettingsRecord,
+) -> Result<WidgetSettingsRecord, String> {
+    let validated = settings.validate()?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| format!("Failed to begin save_widget_settings transaction: {e}"))?;
+
+    tx.execute(
+        "INSERT INTO widget_settings
+         (id, x, y, monitor_id, width, height, size_preset, position_preset, always_on_top, click_through, mode, visible)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT(id) DO UPDATE SET
+           x = excluded.x,
+           y = excluded.y,
+           monitor_id = excluded.monitor_id,
+           width = excluded.width,
+           height = excluded.height,
+           size_preset = excluded.size_preset,
+           position_preset = excluded.position_preset,
+           always_on_top = excluded.always_on_top,
+           click_through = excluded.click_through,
+           mode = excluded.mode,
+           visible = excluded.visible",
+        params![
+            validated.x.map(i64::from),
+            validated.y.map(i64::from),
+            validated.monitor_id,
+            i64::from(validated.width),
+            i64::from(validated.height),
+            validated.size_preset,
+            validated.position_preset,
+            i64::from(validated.always_on_top),
+            i64::from(validated.click_through),
+            validated.mode,
+            i64::from(validated.visible),
+        ],
+    )
+    .map_err(|e| format!("Failed to upsert widget_settings: {e}"))?;
+
+    tx.commit()
+        .map_err(|e| format!("Failed to commit save_widget_settings transaction: {e}"))?;
+
+    Ok(validated)
 }
 
 fn handle_get_stat(

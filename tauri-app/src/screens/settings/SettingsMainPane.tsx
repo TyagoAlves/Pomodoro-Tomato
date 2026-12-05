@@ -19,6 +19,7 @@ import {
   SegmentedListGroup,
   SegmentedListItem,
 } from "../../components/m3/SegmentedList";
+import { useTranslation } from "../../i18n/I18nContext";
 import type { AppMetadata } from "../../lib/tauri";
 import type { SettingsSection } from "./types";
 
@@ -39,6 +40,7 @@ export function SettingsMainPane({
   metadata,
   onAskResetData,
 }: SettingsMainPaneProps) {
+  const { t } = useTranslation();
   const chevron = (
     <ChevronRight
       className="h-4 w-4 min-[840px]:hidden"
@@ -50,7 +52,7 @@ export function SettingsMainPane({
     <div className="flex flex-col gap-3 px-4 pb-36 pt-5">
       <header className="pb-1">
         <h1 className="font-tomato-topbar text-center text-[32px] leading-8 text-md-on-surface">
-          Settings
+          {t("settings.title")}
         </h1>
       </header>
 
@@ -59,8 +61,8 @@ export function SettingsMainPane({
         <SegmentedListItem
           index={0}
           count={4}
-          title="Timer"
-          supporting="Durations, DND, Always on display"
+          title={t("settings.section.timer")}
+          supporting={t("settings.main.timer_desc")}
           leading={<Timer className="h-5 w-5" aria-hidden="true" />}
           trailing={chevron}
           selected={selected === "timer"}
@@ -69,8 +71,8 @@ export function SettingsMainPane({
         <SegmentedListItem
           index={1}
           count={4}
-          title="Topics"
-          supporting="Manage focus topics & presets"
+          title={t("settings.section.topics")}
+          supporting={t("settings.main.topics_desc")}
           leading={<Tag className="h-5 w-5" aria-hidden="true" />}
           trailing={chevron}
           selected={selected === "topics"}
@@ -79,8 +81,8 @@ export function SettingsMainPane({
         <SegmentedListItem
           index={2}
           count={4}
-          title="Alarm"
-          supporting="Alarm sound, sound, vibrate, volume"
+          title={t("settings.section.alarm")}
+          supporting={t("settings.main.alarm_desc")}
           leading={<Bell className="h-5 w-5" aria-hidden="true" />}
           trailing={chevron}
           selected={selected === "alarm"}
@@ -89,8 +91,8 @@ export function SettingsMainPane({
         <SegmentedListItem
           index={3}
           count={4}
-          title="Appearance"
-          supporting="Theme, color scheme, black theme"
+          title={t("settings.section.appearance")}
+          supporting={t("settings.main.appearance_desc")}
           leading={<Palette className="h-5 w-5" aria-hidden="true" />}
           trailing={chevron}
           selected={selected === "appearance"}
@@ -103,8 +105,8 @@ export function SettingsMainPane({
         <SegmentedListItem
           index={0}
           count={2}
-          title="Backup and restore"
-          supporting="Backup, restore"
+          title={t("settings.section.backup_full")}
+          supporting={t("settings.backup.subtitle")}
           leading={<DatabaseBackup className="h-5 w-5" aria-hidden="true" />}
           trailing={chevron}
           selected={selected === "backup"}
@@ -113,7 +115,7 @@ export function SettingsMainPane({
         <SegmentedListItem
           index={1}
           count={2}
-          title="About"
+          title={t("settings.section.about")}
           supporting={`${metadata?.name ?? "Tomato"} ${metadata?.version ?? "0.1.0"} · ${metadata?.license ?? "GPL-3.0-or-later"}`}
           leading={<Info className="h-5 w-5" aria-hidden="true" />}
           trailing={chevron}
@@ -127,8 +129,8 @@ export function SettingsMainPane({
         <SegmentedListItem
           index={0}
           count={1}
-          title="Advanced"
-          supporting="Tauri runtime & multi-window architecture"
+          title={t("settings.section.advanced")}
+          supporting={t("settings.advanced.subtitle")}
           leading={<SlidersHorizontal className="h-5 w-5" aria-hidden="true" />}
           trailing={chevron}
           selected={selected === "advanced"}
@@ -143,7 +145,7 @@ export function SettingsMainPane({
           onClick={onAskResetData}
           className="font-tomato-expressive cursor-pointer rounded-full px-5 py-2.5 text-sm text-md-error transition-colors hover:bg-md-error-container/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-md-error"
         >
-          Reset data
+          {t("settings.reset_data")}
         </button>
       </div>
     </div>

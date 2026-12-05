@@ -6,6 +6,7 @@
  */
 
 import { useState } from "react";
+import { useTranslation } from "../../i18n/I18nContext";
 import {
   formatDurationHm,
   type ChartPoint,
@@ -332,6 +333,7 @@ export function FocusBreakRatioBar({
   focusMinutes,
   breakMinutes,
 }: FocusBreakRatioBarProps) {
+  const { t } = useTranslation();
   const total = Math.max(1, focusMinutes + breakMinutes);
   const focusPct = Math.round((focusMinutes / total) * 100);
   const breakPct = 100 - focusPct;
@@ -356,14 +358,14 @@ export function FocusBreakRatioBar({
       <div className="flex items-center justify-between text-xs text-md-on-surface-variant">
         <span className="flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-full bg-md-primary" />
-          Focus ·{" "}
+          {t("stats.focus")} ·{" "}
           <strong className="text-md-on-surface">
             {formatDurationHm(focusMinutes)}
           </strong>
         </span>
         <span className="flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-full bg-md-tertiary" />
-          Break ·{" "}
+          {t("stats.break")} ·{" "}
           <strong className="text-md-on-surface">
             {formatDurationHm(breakMinutes)}
           </strong>
@@ -381,7 +383,23 @@ interface FocusBreakdownBarsProps {
  * Mirrors FocusBreakdownChart.kt (4 time-of-day buckets).
  */
 export function FocusBreakdownBars({ buckets }: FocusBreakdownBarsProps) {
+  const { t } = useTranslation();
   const max = Math.max(1, ...buckets.map((b) => b.minutes));
+
+  const translateBucketLabel = (label: string) => {
+    switch (label.toLowerCase()) {
+      case "morning":
+        return t("stats.bucket.morning");
+      case "afternoon":
+        return t("stats.bucket.afternoon");
+      case "evening":
+        return t("stats.bucket.evening");
+      case "night":
+        return t("stats.bucket.night");
+      default:
+        return label;
+    }
+  };
 
   return (
     <div className="space-y-3">
@@ -391,7 +409,7 @@ export function FocusBreakdownBars({ buckets }: FocusBreakdownBarsProps) {
           <div key={bucket.label} className="space-y-1">
             <div className="flex items-baseline justify-between text-xs">
               <span className="font-tomato-expressive text-md-on-surface">
-                {bucket.label}{" "}
+                {translateBucketLabel(bucket.label)}{" "}
                 <span className="font-tomato-regular text-md-on-surface-variant">
                   ({bucket.range})
                 </span>

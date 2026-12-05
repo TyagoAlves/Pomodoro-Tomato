@@ -819,4 +819,48 @@ mod tests {
         db2.shutdown_and_join().await;
         cleanup_db(&path);
     }
+
+    #[tokio::test]
+    async fn widget_settings_defaults_validation_and_persistence_work_across_reopen() {
+        let path = make_temp_db("widget_settings");
+        {
+            let db = SqliteEnginePersistence::open_file(path.clone()).unwrap();
+            let repo = db.repository();
+
+            let defaults = repo.get_widget_settings().await.unwrap();
+            assert_eq!(defaults.mode, "edit");
+            assert_eq!(defaults.size_preset, "medium");
+            assert!(!defaults.visible);
+
+            let mut updated = defaults.clone();
+            updated.mode = "presentation".to_string();
+            updated.click_through = true;
+            updated.size_preset = "large".to_string();
+            updated.width = 360;
+            updated.height = 175;
+            updated.position_preset = "bottom_right".to_string();
+            updated.visible = true;
+
+            let saved = repo.save_widget_settings(updated.clone()).await.unwrap();
+            assert_eq!(saved, updated);
+
+            // Invalid mode rejected
+            let mut bad = saved.clone();
+            bad.mode = "invalid_mode".to_string();
+            assert!(repo.save_widget_settings(bad).await.is_err());
+
+            db.shutdown_and_join().await;
+        }
+        {
+            let db2 = SqliteEnginePersistence::open_file(path.clone()).unwrap();
+            let loaded = db2.repository().get_widget_settings().await.unwrap();
+            assert_eq!(loaded.mode, "presentation");
+            assert!(loaded.click_through);
+            assert_eq!(loaded.size_preset, "large");
+            assert_eq!(loaded.position_preset, "bottom_right");
+            assert!(loaded.visible);
+            db2.shutdown_and_join().await;
+        }
+        cleanup_db(&path);
+    }
 }

@@ -13,6 +13,7 @@ import {
   CircleDashed,
   Clock,
   Download,
+  Globe,
   Minus,
   MoonStar,
   Plus,
@@ -30,6 +31,8 @@ import {
   SegmentedListGroup,
   SegmentedListItem,
 } from "../../components/m3/SegmentedList";
+import { useTranslation } from "../../i18n/I18nContext";
+import { SUPPORTED_LANGUAGES } from "../../i18n/translations";
 import {
   isTauriRuntime,
   type AppMetadata,
@@ -38,6 +41,7 @@ import {
 } from "../../lib/tauri";
 import type { TopicPreview } from "../timer/types";
 import { SettingsSwitchRow } from "./SettingsSwitchRow";
+import { WidgetControlCard } from "./WidgetControlCard";
 import {
   ALARM_SOUNDS,
   type SettingsPreviewState,
@@ -169,6 +173,7 @@ export function SettingsDetailPane({
   onPreviewAlarm,
   errorMessage,
 }: SettingsDetailPaneProps) {
+  const { language, setLanguage, t } = useTranslation();
   const [newTopicName, setNewTopicName] = useState("");
   const [selectedSwatch, setSelectedSwatch] = useState("olive");
 
@@ -195,32 +200,32 @@ export function SettingsDetailPane({
       {section === "timer" && (
         <>
           <DetailHeader
-            title="Timer"
-            subtitle="Durations & session behavior (preview local S2.4)"
+            title={t("settings.section.timer")}
+            subtitle={t("settings.timer.subtitle")}
             onBack={onBack}
           />
 
           <section className="space-y-3 rounded-[24px] bg-md-surface-container p-4">
             <h3 className="font-tomato-expressive px-1 text-sm text-md-on-surface-variant">
-              Session durations
+              {t("settings.timer.session_durations")}
             </h3>
             <div className="grid grid-cols-3 gap-2.5">
               <MinuteStepper
-                label="Focus"
+                label={t("timer.mode.focus")}
                 value={settings.focusMinutes}
                 min={5}
                 max={120}
                 onChange={(v) => onUpdateSettings({ focusMinutes: v })}
               />
               <MinuteStepper
-                label="Short break"
+                label={t("timer.mode.short_break")}
                 value={settings.shortBreakMinutes}
                 min={1}
                 max={30}
                 onChange={(v) => onUpdateSettings({ shortBreakMinutes: v })}
               />
               <MinuteStepper
-                label="Long break"
+                label={t("timer.mode.long_break")}
                 value={settings.longBreakMinutes}
                 min={5}
                 max={60}
@@ -231,7 +236,7 @@ export function SettingsDetailPane({
             <div className="rounded-[20px] bg-tomato-list-item p-4">
               <div className="flex items-center justify-between">
                 <span className="font-tomato-expressive text-sm text-md-on-surface">
-                  Focus sessions before long break
+                  {t("settings.timer.sessions_before_long_break")}
                 </span>
                 <span className="font-tomato-expressive rounded-full bg-md-primary-container px-2.5 py-0.5 text-xs text-md-on-primary-container">
                   {settings.sessionsBeforeLongBreak}
@@ -257,8 +262,8 @@ export function SettingsDetailPane({
             <SettingsSwitchRow
               index={0}
               count={3}
-              title="Auto-start next session"
-              supporting="Automatically start the next focus or break interval"
+              title={t("settings.timer.autostart")}
+              supporting={t("settings.timer.autostart_desc")}
               leading={<Clock className="h-5 w-5" aria-hidden="true" />}
               checked={settings.autostartNextSession}
               onChange={(v) => onUpdateSettings({ autostartNextSession: v })}
@@ -266,8 +271,8 @@ export function SettingsDetailPane({
             <SettingsSwitchRow
               index={1}
               count={3}
-              title="Always on display"
-              supporting="Show minimalist fullscreen clock while focusing"
+              title={t("settings.timer.aod")}
+              supporting={t("settings.timer.aod_desc")}
               leading={<Sparkles className="h-5 w-5" aria-hidden="true" />}
               checked={settings.alwaysOnDisplay}
               onChange={(v) => onUpdateSettings({ alwaysOnDisplay: v })}
@@ -275,8 +280,8 @@ export function SettingsDetailPane({
             <SettingsSwitchRow
               index={2}
               count={3}
-              title="Do Not Disturb"
-              supporting="Silence system notifications during focus sessions"
+              title={t("settings.timer.dnd")}
+              supporting={t("settings.timer.dnd_desc")}
               leading={<MoonStar className="h-5 w-5" aria-hidden="true" />}
               checked={settings.doNotDisturb}
               onChange={(v) => onUpdateSettings({ doNotDisturb: v })}
@@ -289,8 +294,8 @@ export function SettingsDetailPane({
       {section === "topics" && (
         <>
           <DetailHeader
-            title="Topics"
-            subtitle="Organize custom Pomodoro presets by activity (preview S2.4)"
+            title={t("settings.section.topics")}
+            subtitle={t("settings.topics.subtitle")}
             onBack={onBack}
           />
 
@@ -308,8 +313,8 @@ export function SettingsDetailPane({
               type="text"
               value={newTopicName}
               onChange={(e) => setNewTopicName(e.target.value)}
-              placeholder="New topic name (e.g. Writing)..."
-              aria-label="New topic name"
+              placeholder={t("settings.topics.add_placeholder")}
+              aria-label={t("settings.topics.add_placeholder").replace(/\.\.\.$/, "")}
               className="font-tomato-regular min-w-0 flex-1 rounded-full bg-tomato-list-item px-4 py-2.5 text-sm text-md-on-surface placeholder:text-md-on-surface-variant/70 focus:outline-none focus:ring-2 focus:ring-md-primary"
             />
             <button
@@ -317,7 +322,7 @@ export function SettingsDetailPane({
               className="font-tomato-expressive inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-md-primary px-5 py-2.5 text-sm text-md-on-primary transition-opacity hover:opacity-90"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
-              Add
+              {t("settings.topics.add_button")}
             </button>
           </form>
 
@@ -325,6 +330,10 @@ export function SettingsDetailPane({
             {topics.map((topic, idx) => {
               const isDefault = topic.id === "default" || topic.id === "1";
               const isActive = topic.id === currentTopicId;
+              const displayName =
+                isDefault && topic.name === "Default"
+                  ? t("topic.default_name")
+                  : topic.name;
               return (
                 <SegmentedListItem
                   key={topic.id}
@@ -332,13 +341,13 @@ export function SettingsDetailPane({
                   count={topics.length}
                   selected={isActive}
                   leading={<Tag className="h-5 w-5" aria-hidden="true" />}
-                  title={topic.name}
-                  supporting={`${topic.focusMinutes}m focus · ${topic.shortBreakMinutes}m short · ${topic.longBreakMinutes}m long`}
+                  title={displayName}
+                  supporting={`${topic.focusMinutes}m ${t("settings.topics.summary_focus")} · ${topic.shortBreakMinutes}m ${t("settings.topics.summary_short")} · ${topic.longBreakMinutes}m ${t("settings.topics.summary_long")}`}
                   trailing={
                     <div className="flex items-center gap-2">
                       {isActive && (
                         <span className="font-tomato-expressive rounded-full bg-md-primary px-2.5 py-0.5 text-[11px] text-md-on-primary">
-                          Active
+                          {t("settings.topics.active")}
                         </span>
                       )}
                       {!isDefault && (
@@ -348,7 +357,7 @@ export function SettingsDetailPane({
                             e.stopPropagation();
                             onDeleteTopic(topic.id);
                           }}
-                          aria-label={`Remover tópico ${topic.name}`}
+                          aria-label={`Remover tópico ${displayName}`}
                           className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-md-on-surface-variant hover:bg-md-error-container hover:text-md-on-error-container"
                         >
                           <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -367,11 +376,11 @@ export function SettingsDetailPane({
       {section === "alarm" && (
         <>
           <DetailHeader
-            title="Alarm"
+            title={t("settings.section.alarm")}
             subtitle={
               audioStatus?.status === "unavailable"
-                ? `Audio unavailable: ${audioStatus.reason}`
-                : "Sound, volume & native rodio alerts"
+                ? `${t("settings.alarm.unavailable_prefix")}: ${audioStatus.reason}`
+                : t("settings.alarm.subtitle")
             }
             onBack={onBack}
           />
@@ -380,8 +389,8 @@ export function SettingsDetailPane({
             <SettingsSwitchRow
               index={0}
               count={3}
-              title="Alarm sound"
-              supporting="Play an audio alert when a focus or break session ends"
+              title={t("settings.alarm.sound_toggle")}
+              supporting={t("settings.alarm.sound_toggle_desc")}
               leading={<Bell className="h-5 w-5" aria-hidden="true" />}
               checked={settings.alarmEnabled}
               onChange={(v) => onUpdateSettings({ alarmEnabled: v })}
@@ -389,8 +398,8 @@ export function SettingsDetailPane({
             <SettingsSwitchRow
               index={1}
               count={3}
-              title="Use media volume for alarm"
-              supporting="Follow desktop media volume instead of system alerts"
+              title={t("settings.alarm.media_volume")}
+              supporting={t("settings.alarm.media_volume_desc")}
               leading={<Volume2 className="h-5 w-5" aria-hidden="true" />}
               checked={settings.useMediaVolume}
               onChange={(v) => onUpdateSettings({ useMediaVolume: v })}
@@ -398,8 +407,8 @@ export function SettingsDetailPane({
             <SettingsSwitchRow
               index={2}
               count={3}
-              title="Vibrate"
-              supporting="Haptic feedback on supported devices"
+              title={t("settings.alarm.vibrate")}
+              supporting={t("settings.alarm.vibrate_desc")}
               leading={<Vibrate className="h-5 w-5" aria-hidden="true" />}
               checked={settings.vibrateEnabled}
               onChange={(v) => onUpdateSettings({ vibrateEnabled: v })}
@@ -409,7 +418,7 @@ export function SettingsDetailPane({
           <section className="space-y-3 rounded-[24px] bg-md-surface-container p-4">
             <div className="flex items-center justify-between px-1">
               <span className="font-tomato-expressive text-sm text-md-on-surface">
-                Alarm volume
+                {t("settings.alarm.volume")}
               </span>
               <div className="flex items-center gap-2">
                 <span className="font-tomato-expressive text-xs tabular-nums text-md-primary">
@@ -423,7 +432,7 @@ export function SettingsDetailPane({
                     }
                     className="font-tomato-expressive cursor-pointer rounded-full bg-md-secondary-container px-3 py-1 text-xs text-md-on-secondary-container transition-transform active:scale-95"
                   >
-                    Preview
+                    {t("settings.alarm.preview")}
                   </button>
                 )}
               </div>
@@ -460,8 +469,8 @@ export function SettingsDetailPane({
       {section === "appearance" && (
         <>
           <DetailHeader
-            title="Appearance"
-            subtitle="Material 3 Expressive theme & color scheme"
+            title={t("settings.section.appearance")}
+            subtitle={t("settings.appearance.subtitle")}
             onBack={onBack}
           />
 
@@ -469,32 +478,63 @@ export function SettingsDetailPane({
             <SegmentedListItem
               index={0}
               count={3}
-              title="Light"
-              supporting="Default organic olive-green Tomato palette"
+              title={t("settings.appearance.light")}
+              supporting={t("settings.appearance.light_desc")}
               selected={themeMode === "light"}
               onClick={() => onChangeTheme("light")}
             />
             <SegmentedListItem
               index={1}
               count={3}
-              title="Dark"
-              supporting="Material 3 Expressive dark surfaces"
+              title={t("settings.appearance.dark")}
+              supporting={t("settings.appearance.dark_desc")}
               selected={themeMode === "dark"}
               onClick={() => onChangeTheme("dark")}
             />
             <SegmentedListItem
               index={2}
               count={3}
-              title="Black (AMOLED)"
-              supporting="Pure black background matching CustomColors.black"
+              title={t("settings.appearance.amoled")}
+              supporting={t("settings.appearance.amoled_desc")}
               selected={themeMode === "amoled"}
               onClick={() => onChangeTheme("amoled")}
             />
           </SegmentedListGroup>
 
+          <section className="space-y-2.5">
+            <div className="flex items-center gap-2 px-1">
+              <Globe
+                className="h-4 w-4 text-md-on-surface-variant"
+                aria-hidden="true"
+              />
+              <div>
+                <h3 className="font-tomato-expressive text-sm text-md-on-surface">
+                  {t("settings.appearance.language")}
+                </h3>
+                <p className="font-tomato-regular text-xs text-md-on-surface-variant">
+                  {t("settings.appearance.language_desc")}
+                </p>
+              </div>
+            </div>
+            <SegmentedListGroup>
+              {SUPPORTED_LANGUAGES.map((lang, idx) => (
+                <SegmentedListItem
+                  key={lang.id}
+                  index={idx}
+                  count={SUPPORTED_LANGUAGES.length}
+                  title={lang.nativeName}
+                  selected={language === lang.id}
+                  onClick={() => setLanguage(lang.id)}
+                />
+              ))}
+            </SegmentedListGroup>
+          </section>
+
+          <WidgetControlCard />
+
           <section className="space-y-3 rounded-[24px] bg-md-surface-container p-4">
             <h3 className="font-tomato-expressive px-1 text-sm text-md-on-surface">
-              Color scheme preview
+              {t("settings.appearance.color_scheme_preview")}
             </h3>
             <div className="flex flex-wrap gap-2.5">
               {COLOR_SWATCHES.map((swatch) => {
@@ -526,8 +566,8 @@ export function SettingsDetailPane({
             <SettingsSwitchRow
               index={0}
               count={1}
-              title="Custom window decorations"
-              supporting="Expressive titlebar styling (preview setting)"
+              title={t("settings.advanced.custom_decor")}
+              supporting={t("settings.advanced.custom_decor_desc")}
               checked={settings.customWindowDecor}
               onChange={(v) => onUpdateSettings({ customWindowDecor: v })}
             />
@@ -539,8 +579,8 @@ export function SettingsDetailPane({
       {section === "backup" && (
         <>
           <DetailHeader
-            title="Backup and restore"
-            subtitle="Local SQLite export & import (integration scheduled for S3)"
+            title={t("settings.section.backup_full")}
+            subtitle={t("settings.backup.subtitle")}
             onBack={onBack}
           />
 
@@ -549,25 +589,15 @@ export function SettingsDetailPane({
               index={0}
               count={2}
               leading={<Upload className="h-5 w-5 text-md-primary" aria-hidden="true" />}
-              title="Backup data"
-              supporting="Export sessions, stats, topics, and widget preferences (S3)"
-              trailing={
-                <span className="font-tomato-expressive rounded-full bg-md-surface-container-highest px-2.5 py-0.5 text-[11px] text-md-on-surface-variant">
-                  S3
-                </span>
-              }
+              title={t("settings.backup.backup_data")}
+              supporting={t("settings.backup.backup_data_desc")}
             />
             <SegmentedListItem
               index={1}
               count={2}
               leading={<Download className="h-5 w-5 text-md-tertiary" aria-hidden="true" />}
-              title="Restore data"
-              supporting="Import a previously saved Tomato SQLite backup file (S3)"
-              trailing={
-                <span className="font-tomato-expressive rounded-full bg-md-surface-container-highest px-2.5 py-0.5 text-[11px] text-md-on-surface-variant">
-                  S3
-                </span>
-              }
+              title={t("settings.backup.restore_data")}
+              supporting={t("settings.backup.restore_data_desc")}
             />
           </SegmentedListGroup>
         </>
@@ -577,8 +607,8 @@ export function SettingsDetailPane({
       {section === "about" && (
         <>
           <DetailHeader
-            title="About"
-            subtitle="Credits, version & open-source license"
+            title={t("settings.section.about")}
+            subtitle={t("settings.about.subtitle")}
             onBack={onBack}
           />
 
@@ -619,7 +649,7 @@ export function SettingsDetailPane({
       {section === "advanced" && (
         <>
           <DetailHeader
-            title="Advanced"
+            title={t("settings.section.advanced")}
             subtitle={`Runtime: ${isTauriRuntime() ? "Tauri Desktop" : "Web Preview"} · Janelas abertas: ${openWindows.length > 0 ? openWindows.join(", ") : "main"}`}
             onBack={onBack}
           />
