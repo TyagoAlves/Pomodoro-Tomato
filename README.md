@@ -1,162 +1,152 @@
-<div align="center">
-  <img src="fastlane/metadata/android/en-US/images/featureGraphic.png">
+# 🍅 Pomodoro-Tomato
 
-## About
+**Um aplicativo Pomodoro multiplataforma, com foco em produtividade, simplicidade e evolução contínua.**
 
-Tomato is a minimalist Pomodoro timer for Android based on Material 3 Expressive.
+O Pomodoro-Tomato é um projeto de código aberto baseado no Tomato, originalmente desenvolvido com Kotlin Multiplatform. Seu objetivo é oferecer uma experiência de produtividade agradável e consistente, combinando gerenciamento de sessões de foco, interface moderna e evolução da arquitetura multiplataforma.
 
-</div>
+O projeto também explora uma nova direção para desktop, com uma implementação baseada em **Rust, Tauri e TypeScript**, buscando uma aplicação nativa, eficiente e extensível.
 
-<div align="center">
+> Este repositório é um fork do projeto original [nsh07/Tomato](https://github.com/nsh07/Tomato). As evoluções próprias são desenvolvidas e documentadas separadamente.
 
-<a href="https://hosted.weblate.org/engage/tomato/?utm_source=widget">
-  <img src="https://img.shields.io/weblate/progress/tomato?logo=weblate&labelColor=1a1a1a&color=2ecba9">
-</a>
-<a href="https://github.com/nsh07/tomato/releases/latest">
-  <img src="https://img.shields.io/github/v/release/nsh07/tomato?logo=github&labelColor=1a1a1a">
-</a>
-<a href="https://f-droid.org/packages/org.nsh07.pomodoro">
-  <img src="https://img.shields.io/f-droid/v/org.nsh07.pomodoro?logo=f-droid&labelColor=1a1a1a">
-</a>
-<a href="https://github.com/nsh07/tomato/blob/main/LICENSE">
-  <img src="https://img.shields.io/github/license/nsh07/tomato?logo=gnu&color=blue&labelColor=1a1a1a">
-</a>
-<a href="https://discord.gg/MHhBQcxHu6">
-  <img src=https://img.shields.io/discord/1455603400254292196?logo=discord&label=Discord&labelColor=1a1a1a&color=5865F2>
-</a>
+---
 
-<p>
-  <a href="https://play.google.com/store/apps/details?id=org.nsh07.pomodoro">
-    <img src=".github/repo_photos/googleplay.png" width="200">
-  </a>
-  <a href="https://f-droid.org/packages/org.nsh07.pomodoro">
-      <img src="https://f-droid.org/badge/get-it-on.png" width="200">
-  </a>
-  <a href="https://apt.izzysoft.de/fdroid/index/apk/org.nsh07.pomodoro">
-    <img src="https://gitlab.com/IzzyOnDroid/repo/-/raw/master/assets/IzzyOnDroid.png" width="200">
-  </a>
-</p>
-<p>
-  <a href="https://hosted.weblate.org/engage/tomato/">
-    <img src="https://hosted.weblate.org/widget/tomato/287x66-black.png" alt="Translation status" />
-  </a>
-</p>
+## 📸 Visão geral
 
-<br/>
+<!-- Adicione aqui screenshots reais do aplicativo.
+Exemplo:
+![Pomodoro-Tomato](docs/images/preview.png)
+-->
 
-> *"It just might be the best looking timer app that I've ever seen"*
+A proposta visual preserva a identidade minimalista do Tomato, com uma interface moderna baseada nos princípios do Material Design 3.
 
-\- [*HowToMen* on YouTube](https://www.youtube.com/watch?v=iwvHk4SUrMQ&t=280s)
+---
 
-<br/>
+## ✨ Funcionalidades
 
-> *"... an app to support this habit helps me stay focused and get things done. Currently, that app
-is Tomato."*
+### ⏱️ Produtividade
 
-\- [*Android
-Authority*](https://www.androidauthority.com/best-new-android-apps-october-2025-3602966/)
+- Temporizador baseado na técnica Pomodoro.
+- Ciclos de foco e intervalos.
+- Configuração dos períodos de trabalho e descanso.
+- Acompanhamento das sessões de produtividade.
+- Estatísticas para acompanhamento do tempo dedicado às atividades.
 
-<br/>
+### 🎨 Experiência de uso
 
-</div>
+- Interface moderna inspirada no Material Design 3.
+- Experiência visual consistente.
+- Preferências personalizáveis.
+- Internacionalização da interface na evolução desktop.
 
-## Screenshots
+### 🖥️ Evolução para desktop
 
-<p align="center" width="100%">
-<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="25%"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="25%"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="25%"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" width="25%"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5.png" width="25%"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/6.png" width="25%"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/7.png" width="25%"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/8.png" width="25%">
-</p>
+A implementação desktop explora uma arquitetura baseada em:
 
-### Features
+- **Rust:** núcleo de lógica e integração com o sistema.
+- **Tauri:** comunicação entre a aplicação web e os recursos nativos.
+- **TypeScript:** interface e camada de interação.
+- **SQLite:** persistência local de dados e preferências.
 
-- Minimalist UI based on the latest Material 3 Expressive guidelines
-- Detailed statistics of work/study times in an easy to understand manner
-    - Stats for the current day visible at a glance
-    - Stats for the last week and last month shown in an easy to read, clean graph
-    - Additional stats for last week and month showing at what time of the day you're the most
-      productive
-- Customizable timer parameters
-- Support for Now Bar/Live Updates on Android 16 and later
+A evolução também contempla uma janela de widget independente e sincronização de preferências entre componentes da aplicação.
 
-## Translation
+---
 
-This project is [available on Hosted Weblate](https://hosted.weblate.org/engage/tomato/) for
-translation.
+## 🏗️ Arquitetura e tecnologias
 
-You can contribute to this project even if you are not a developer by helping in
-translating this project into languages you know.
+O projeto possui duas linhas tecnológicas que devem ser consideradas separadamente.
 
-<a href="https://hosted.weblate.org/engage/tomato/">
-<img src="https://hosted.weblate.org/widget/tomato/horizontal-auto.svg" alt="Translation status" />
-</a>
+| Camada | Tecnologia | Finalidade |
+|---|---|---|
+| Aplicação original | Kotlin Multiplatform | Base multiplataforma do Tomato |
+| Interface desktop | TypeScript | Interface e interação |
+| Backend desktop | Rust | Lógica e integração nativa |
+| Runtime desktop | Tauri | Aplicação desktop |
+| Persistência desktop | SQLite | Armazenamento local |
 
-## Download
+### Visão conceitual da arquitetura desktop
 
-- **Google Play Store** (recommended): Tomato is available on the Google Play Store.
-  [You can download it through this link](https://play.google.com/store/apps/details?id=org.nsh07.pomodoro).
-- **F-Droid** (recommended): Tomato is available on the official F-Droid repository. Simply open
-  your preferred F-Droid app and search for Tomato. Updates on F-Droid are generally a week late. To
-  get faster updates, you can install it through
-  the [IzzyOnDroid repository](https://apt.izzysoft.de/fdroid/).
-- **GitHub releases**: Alternatively, you can manually download and install APKs from
-  the [Releases](https://github.com/nsh07/Tomato/releases/latest) section of this repo (This method
-  is not recommended, use Google Play/F-Droid instead).
+```mermaid
+flowchart TD
+    A[Interface TypeScript] --> B[Tauri]
+    B --> C[Núcleo Rust]
+    C --> D[SQLite]
+    C --> E[Recursos do Sistema]
+    A --> F[Widget Desktop]
+    F --> B
+```
 
-> [!TIP]
-> To [verify](https://developer.android.com/studio/command-line/apksigner#usage-verify) the APK
-> downloaded from GitHub, use the following signing certificate fingerprints:
-> ```
->   SHA1: B1:4E:17:93:11:E8:DB:D5:35:EF:8D:E9:FB:8F:FF:08:F8:EC:65:08
-> SHA256: 07:BE:F3:05:81:BA:EE:8F:45:EC:93:E4:7E:E6:8E:F2:08:74:E5:0E:F5:70:9C:78:B2:EE:67:AC:86:BE:4C:3D
-> ```
-> The SHA256 and MD5 hashes of the individual APK files are also available in the `checksum.txt`
-> file for each release.
+*Diagrama conceitual da implementação desktop. Não representa necessariamente todos os módulos internos.*
 
-## Donate
+---
 
-You can support Tomato's development
-through [my GitHub Sponsors page](https://github.com/sponsors/nsh07)
-or [my BuyMeACoffee page](https://coff.ee/nsh07):
+## 🌱 Evolução do projeto
 
-<a href="https://github.com/sponsors/nsh07">
-  <img src=".github/repo_photos/sponsors.png" width="128px">
-</a>
-<a href="https://coff.ee/nsh07">
-  <img src=".github/repo_photos/bmc_qr.png" width="128px">
-</a>
+O desenvolvimento está organizado em etapas para preservar a identidade do aplicativo original e permitir a evolução gradual da experiência desktop.
 
-### Members and Sponsors
+| Etapa | Objetivo |
+|---|---|
+| Base original | Preservar a experiência e funcionalidades do Tomato |
+| Fundação desktop | Estruturar a aplicação com Rust, Tauri e TypeScript |
+| Interface | Desenvolver a experiência desktop com Material Design 3 |
+| Widget | Implementar uma janela independente de produtividade |
+| Integração | Sincronizar preferências e persistência local |
+| Evolução contínua | Aprimorar estabilidade, testes e funcionalidades |
 
-- Shun Min Chang ([@jack24254029](https://github.com/jack24254029) on GitHub)
-- Chinedu Oji (on BuyMeACoffee)
-- Zach Alden (on BuyMeACoffee)
+A implementação desktop possui uma linha de desenvolvimento própria, identificada pela branch `PomodoroTauri`.
 
-## Special Thanks
+---
 
-Many thanks to Dimu ([@pdimu](https://github.com/pdimu) on GitHub) for helping design multiple features starting with version 2.0.
+## 🧪 Qualidade e testes
 
-This app was made possible by these awesome libraries:
+A qualidade do projeto é tratada como parte do desenvolvimento, incluindo:
 
-### All platforms
+- Testes automatizados da interface.
+- Validação dos componentes.
+- Testes de persistência.
+- Verificação da integração entre interface e backend.
+- Validação de comportamento das funcionalidades desktop.
 
-- [FileKit](https://filekit.mintlify.app/introduction) - Cross-platform file operations for Kotlin
-  Multiplatform
-- [MaterialKolor](https://github.com/jordond/materialkolor) - Dynamic Material 3 color schemes
-- [Room](https://developer.android.com/jetpack/androidx/releases/room) - SQLite Database
-- [Vico](https://guide.vico.patrykandpatrick.com/) - Powerful and extensible multiplatform chart
-  library
+Os resultados e a cobertura devem ser consultados nos testes e workflows correspondentes a cada branch.
 
-### Desktop
+---
 
-- [Java Audio Stack](https://github.com/bowbahdoe/java-audio-stack) - Repackaged and modularized
-  com.googlecode.soundlibs libraries
+## 🚀 Executar o projeto
 
-### Fonts
+Os procedimentos de instalação e execução dependem da implementação escolhida.
 
-- [Google Sans Flex](https://fonts.google.com/specimen/Google+Sans+Flex) by
-  Google<br/><img src=".github/repo_photos/google-sans-flex.jpg" width="400">
+- **Aplicação original:** consulte a documentação e os requisitos da estrutura Kotlin Multiplatform.
+- **Aplicação desktop:** consulte a branch [`PomodoroTauri`](https://github.com/TyagoAlves/Pomodoro-Tomato/tree/PomodoroTauri) para os requisitos e procedimentos específicos da implementação Rust/Tauri.
 
-## Star History
+---
 
-Please give this repo a star if you liked my work
+## 🗺️ Roadmap
 
-[![Star History Chart](https://app.repohistory.com/api/svg?repo=nsh07/Tomato&type=Date&background=F9FAEF&color=4C662B)](https://app.repohistory.com/star-history)
+- [ ] Consolidar a experiência desktop.
+- [ ] Aprimorar a sincronização entre janela principal e widget.
+- [ ] Expandir as opções de personalização.
+- [ ] Fortalecer a persistência e recuperação de estado.
+- [ ] Ampliar a cobertura de testes automatizados.
+- [ ] Melhorar a documentação de arquitetura e desenvolvimento.
+- [ ] Continuar aprimorando a experiência multiplataforma.
+
+---
+
+## 🙌 Créditos e projeto original
+
+Este projeto é derivado do [Tomato](https://github.com/nsh07/Tomato), desenvolvido por [nsh07](https://github.com/nsh07).
+
+A implementação original é a base da identidade e da proposta do aplicativo. Este fork busca preservar essa essência enquanto explora novas possibilidades de arquitetura, tecnologias e experiência desktop.
+
+Consulte o repositório original para conhecer seu histórico, licença e contribuições.
+
+---
+
+## 📄 Licença
+
+Consulte o arquivo [`LICENSE`](LICENSE) deste repositório para conhecer os termos aplicáveis ao projeto e às suas contribuições.
+
+---
+
+**Desenvolvido por [Tyago Alves](https://github.com/TyagoAlves)**
+
+🍅 Produtividade, engenharia de software e evolução contínua.
